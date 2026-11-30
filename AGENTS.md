@@ -1,14 +1,21 @@
-# Инструкции для агента
+# Agent Instructions
 
-## Проект
-- Общее описание проекта и запуск — в [README.md](README.md).
-- Платформа исследует связи и сообщества учёных на основе библиографических данных; продуктовые требования описаны в [docs/PRD.md](docs/PRD.md).
-- Направления и этапы работ — в [docs/ROADMAP_45_DAYS.md](docs/ROADMAP_45_DAYS.md).
-- Backend — C++ API и вычислительный модуль; frontend — React и TypeScript.
-- Алгоритмические сообщества — аналитические гипотезы, а не подтверждённые научные школы. Не добавляй оценки компетентности учёных и не делай персональных выводов о миграции.
+## Project
+- See [README.md](README.md) for the project overview and setup instructions.
+- The platform explores researcher connections and communities using bibliographic data. Product requirements are documented in [docs/PRD.md](docs/PRD.md).
+- Work priorities and milestones are documented in [docs/ROADMAP_45_DAYS.md](docs/ROADMAP_45_DAYS.md).
+- The backend consists of a C++ API and computation module; the frontend uses React and TypeScript.
+- Algorithmic communities are analytical hypotheses, not confirmed scientific schools. Do not add researcher competence ratings or draw conclusions about individual migration.
 
-## Работа с кодом
-- Не меняй стиль существующего кода без прямого требования; придерживайся локальных соглашений и современных рекомендаций используемого стека.
-- Ограничивай изменение минимально необходимыми файлами и сохраняй существующее поведение.
-- Не храни секреты в коде и не раскрывай их в логах.
-- Перед завершением запускай относящиеся к изменению проверки и исправляй вызванные изменениями ошибки.
+## Code Search
+- Use Graphify and the existing `graphify-out/graph.json` first when searching the codebase or exploring its architecture and module relationships.
+- Main commands: `graphify query "question"`, `graphify explain "symbol"`, and `graphify path "symbol A" "symbol B"`.
+- If the graph is missing or outdated, use the `graphify` skill to build or update it.
+- Verify findings against source files: graph relationships may be incomplete or inferred. Use `rg` for exact text searches and when Graphify is unavailable or cannot find the relevant code.
+
+## Working with Code
+- Before editing files, follow the applicable `AGENTS.md` instructions in their subdirectories.
+- Preserve the existing code style unless explicitly asked to change it. Follow local conventions and current best practices for the stack.
+- Limit changes to the minimum necessary files and preserve existing behavior.
+- Do not store secrets in code or expose them in logs.
+- Before finishing, run the checks relevant to the change and fix any errors introduced by your changes.

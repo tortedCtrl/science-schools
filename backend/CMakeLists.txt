@@ -52,6 +52,35 @@ target_include_directories(
 target_compile_definitions(gve_leiden INTERFACE OPENMP)
 target_link_libraries(gve_leiden INTERFACE OpenMP::OpenMP_CXX)
 
+FetchContent_Declare(
+    snap
+    GIT_REPOSITORY https://github.com/snap-stanford/snap.git
+    GIT_TAG 6924a035aabd1ce0a547b94e995e142f29eb5040
+)
+FetchContent_MakeAvailable(snap)
+
+add_library(snap_bigclam STATIC
+    "${snap_SOURCE_DIR}/snap-core/Snap.cpp"
+    "${snap_SOURCE_DIR}/snap-adv/agm.cpp"
+    "${snap_SOURCE_DIR}/snap-adv/agmfit.cpp"
+    "${snap_SOURCE_DIR}/snap-adv/agmfast.cpp"
+)
+set_target_properties(snap_bigclam PROPERTIES
+    CXX_STANDARD 98
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    CXX_CLANG_TIDY ""
+)
+target_include_directories(snap_bigclam SYSTEM PUBLIC
+    "${snap_SOURCE_DIR}/snap-core"
+    "${snap_SOURCE_DIR}/snap-adv"
+    "${snap_SOURCE_DIR}/glib-core"
+)
+target_link_libraries(snap_bigclam PUBLIC OpenMP::OpenMP_CXX)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(snap_bigclam PUBLIC rt)
+endif()
+
 if(MSVC)
     add_compile_options(/W4)
 else()

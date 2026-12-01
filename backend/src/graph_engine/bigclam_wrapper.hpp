@@ -1,21 +1,27 @@
 #pragma once
 
-#include <filesystem>
 #include <span>
 #include <vector>
 
 #include "common/error.hpp"
-#include "domain/models.hpp"
+#include "domain/db/edge.hpp"
+#include "domain/db/membership.hpp"
 
 namespace schools::graph {
 
-// Runs the Stanford SNAP BigCLAM executable on an unweighted, undirected graph.
+struct BigClamOptions {
+  int communities{10};
+  int threads{1};
+  int seed{10};
+};
+
+// Calls Stanford SNAP BigCLAM on an unweighted, undirected graph in memory.
 // The algorithm can assign one author to multiple communities.
 class BigClamWrapper {
  public:
   static Result<std::vector<domain::Membership>> Run(
       std::span<const domain::Edge> edges,
-      const std::filesystem::path& executable, int communities, int threads);
+      const BigClamOptions& options);
 };
 
 }  // namespace schools::graph

@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <filesystem>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -71,13 +70,14 @@ Result<std::vector<domain::Membership>> ComputeLeidenMemberships(
 }
 
 Result<std::vector<domain::Membership>> ComputeBigClamMemberships(
-    std::span<const domain::Edge> edges, const Config& config) {
+    const std::vector<domain::Edge>& edges, const Config& config) {
   if (edges.empty()) {
     return std::vector<domain::Membership>{};
   }
   return graph::BigClamWrapper::Run(
-      edges, std::filesystem::path{config.bigclam_binary},
-      config.bigclam_communities, config.bigclam_threads);
+      edges, {.communities = config.bigclam_communities,
+              .threads = config.bigclam_threads,
+              .seed = config.bigclam_seed});
 }
 
 }  // namespace

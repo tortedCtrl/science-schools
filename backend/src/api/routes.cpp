@@ -77,16 +77,28 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                     );
                 });
   server.Post("/ai/summary",
-            [&ai](const httplib::Request& request,
-                  httplib::Response& response) {
-              if (request.body.empty()) {
+            [&ai, &query](const httplib::Request& request,
+                          httplib::Response& response) {
+              const std::string algorithm =
+                  request.has_param("algorithm")
+                      ? request.get_param_value("algorithm")
+                      : "leiden";
+
+              if (algorithm != "leiden" && algorithm != "bigclam") {
                 SendJson(response,
-                         R"({"error":"request body is empty"})",
+                         R"({"error":"invalid algorithm"})",
                          400);
                 return;
               }
 
-              auto summary = ai.GenerateSummary(request.body);
+              auto graph = query.GetGraphJson(algorithm);
+
+              if (!graph) {
+                SendError(response, graph.error());
+                return;
+              }
+
+              auto summary = ai.GenerateSummary(*graph);
 
               if (!summary) {
                 SendError(response, summary.error());

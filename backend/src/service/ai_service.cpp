@@ -1,6 +1,6 @@
 
 #include "service/ai_service.hpp"
-
+#include <spdlog/spdlog.h>
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
@@ -101,7 +101,7 @@ Result<std::string> AIService::GenerateSummary(
   const Json request_body = {
       {"model", config_.openrouter_model},
       {"temperature", 0.3},
-      {"max_tokens", 600},
+      {"max_tokens", 2000},
       {"messages",
        Json::array({
            {
@@ -210,6 +210,8 @@ Result<std::string> AIService::GenerateSummary(
 
     return MakeError(Errc::kUnavailable, "{}", message);
   }
+
+  spdlog::error("OpenRouter raw response: {}", response_text);
 
   try {
     const auto& content = response.at("choices")

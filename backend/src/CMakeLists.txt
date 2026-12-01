@@ -19,6 +19,7 @@ target_sources(
     repository/ingest_repository.cpp
     repository/schema.cpp
     service/ingest_service.cpp
+    service/openalex_ingest_source.cpp
     service/query_service.cpp
     graph_engine/bigclam_wrapper.cpp
 )
@@ -36,6 +37,7 @@ target_link_libraries(
         spdlog::spdlog
         SOCI::SOCI
         httplib::httplib
+        anyanylib
 
     PRIVATE
         CURL::libcurl

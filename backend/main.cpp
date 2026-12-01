@@ -12,6 +12,7 @@
 #include "repository/ingest_repository.hpp"
 #include "repository/schema.hpp"
 #include "service/ingest_service.hpp"
+#include "service/openalex_ingest_source.hpp"
 #include "service/query_service.hpp"
 
 namespace {
@@ -56,8 +57,10 @@ int main() {
     author_repository, graph_repository, community_repository);
 
   schools::repository::IngestRepository ingest_repository(database);
+  schools::service::OpenAlexIngestSource ingest_source(*config);
   schools::service::IngestService ingest_service(
-      *config, ingest_repository, community_repository, graph_repository);
+      *config, ingest_repository, community_repository, graph_repository,
+      ingest_source);
   auto ingested = config->download_authors ? ingest_service.Run()
                                            : ingest_service.RunFromDatabase();
   if (!ingested) {

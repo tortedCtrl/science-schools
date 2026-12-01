@@ -35,6 +35,10 @@ struct Config {
   std::string openalex_mailto;
   std::string openalex_api_key;
 
+  std::string openrouter_api_key;
+  std::string openrouter_model;
+  std::string openrouter_base_url;
+
   static Result<Config> Load();
 };
 

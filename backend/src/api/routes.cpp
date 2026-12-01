@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <nlohmann/json.hpp>
 
+#include "service/ai_service.hpp"
 #include "common/error.hpp"
 
 namespace schools::api {
@@ -49,7 +51,7 @@ void SendBody(httplib::Response& response, const Result<std::string>& body) {
 
 }  // namespace
 
-void RegisterRoutes(httplib::Server& server, service::QueryService& query) {
+void RegisterRoutes(httplib::Server& server, service::QueryService& query, service::AIService& ai) {
   server.Get("/api/v1/health",
              [](const httplib::Request&, httplib::Response& response) {
                SendJson(response, R"({"status":"ok"})");
@@ -74,6 +76,34 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query) {
                         )
                     );
                 });
+  server.Post("/ai/summary",
+            [&ai](const httplib::Request& request,
+                  httplib::Response& response) {
+              if (request.body.empty()) {
+                SendJson(response,
+                         R"({"error":"request body is empty"})",
+                         400);
+                return;
+              }
+
+              auto summary = ai.GenerateSummary(request.body);
+
+              if (!summary) {
+                SendError(response, summary.error());
+                return;
+              }
+
+              const nlohmann::json result = {
+                  {"summary", *summary}
+              };
+
+              SendJson(response, result.dump());
+            });
+  server.Options("/ai/summary",
+               [](const httplib::Request&,
+                  httplib::Response& response) {
+                 response.status = 204;
+               });
   server.Options("/authors",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;

@@ -1,19 +1,12 @@
 // src/components/GraphView/GraphView.tsx
-
 import { useEffect } from 'react';
 import ForceGraph2D from 'react-force-graph-2d';
 import type { GraphViewProps } from './GraphView.types';
 
-// --- Параметры отображения узлов и подписей ---
-// Порог масштаба, ниже которого подписи начинают затухать, и ниже которого исчезают совсем.
 const LABEL_FADE_START = 1;
 const LABEL_FADE_END = 1.5;
-// Базовый радиус узла в экранных пикселях (при globalScale = 1).
 const BASE_RADIUS_PX = 8;
-// Насколько сильно узел сжимается при отдалении:
-//   0 = размер на экране фиксированный, 1 = ведёт себя как мировой радиус.
 const RADIUS_SHRINK = -0.25;
-// Уровни приближения по умолчанию (если снаружи не передали).
 const MAX_ZOOM = 4;
 const MIN_ZOOM = 0.35;
 
@@ -24,6 +17,8 @@ export function GraphView({
   colorMode,
   highlightCluster,
   onNodeClick,
+  onNodeRightClick,
+  onBackgroundClick,
   graphRef,
   nodeCanvasObject,
   onRenderFramePost,
@@ -34,22 +29,22 @@ export function GraphView({
   maxZoom = MAX_ZOOM,
   onZoom,
 }: GraphViewProps) {
-  // Блокируем зум страницы, когда курсор над графом.
-  // Без этого при достижении maxZoom браузер начинает масштабировать весь документ.
+  // Блокируем зум страницы над графом.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-
-    const handler = (e: WheelEvent) => {
-      e.preventDefault();
-    };
-
-    // passive: false — иначе preventDefault игнорируется браузером.
+    const handler = (e: WheelEvent) => e.preventDefault();
     el.addEventListener('wheel', handler, { passive: false });
+    return () => el.removeEventListener('wheel', handler);
+  }, [viewportRef]);
 
-    return () => {
-      el.removeEventListener('wheel', handler);
-    };
+  // Гасим системное контекстное меню над графом (ПКМ используется для выделения).
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const handler = (e: MouseEvent) => e.preventDefault();
+    el.addEventListener('contextmenu', handler);
+    return () => el.removeEventListener('contextmenu', handler);
   }, [viewportRef]);
 
   const defaultNodeCanvasObject = (
@@ -126,10 +121,11 @@ export function GraphView({
       linkCurvature={(link: any) => (link.isHidden ? 0.3 : 0)}
       nodeCanvasObject={nodeCanvasObject ?? defaultNodeCanvasObject}
       onNodeClick={onNodeClick}
+      onNodeRightClick={onNodeRightClick}
+      onBackgroundClick={onBackgroundClick}
       onRenderFramePost={onRenderFramePost}
       linkDirectionalParticles={
-        linkDirectionalParticles ??
-        ((link: any) => (link.isHidden ? 5 : 2))
+        linkDirectionalParticles ?? (() => 0)
       }
       linkDirectionalParticleSpeed={0.007}
       />

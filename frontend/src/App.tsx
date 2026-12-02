@@ -1,6 +1,9 @@
-import React, {
+// src/App.tsx
+import {
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -10,57 +13,50 @@ import {
   useGraph,
   type CommunityTopic,
 } from './hooks/backend';
-import { useHierarchicalGraph } from './hooks/useHierarchicalGraph';
-import { SearchPanel, type AlgorithmMode, type ColorMode } from './components/SearchPanel';
-import { InfoPanel } from './components/InfoPanel';
-import { GraphView } from './components/GraphView';
+import { ChatPanel } from './components/ChatPanel/ChatPanel';
+import { InfoPanel } from './components/InfoPanel/InfoPanel';
+import { GraphView } from './components/GraphView/GraphView';
+import { SearchModal } from './components/SearchModal/SearchModal';
 import {
-  drawCommunityHulls,
-  getCommunityHullBounds,
-} from './components/CommunityHull';
-import { getLinkId } from './utils/graph';
+  DOUBLE_CLICK_MS,
+  MAX_DISPLAYED_NODES,
+  MAX_MULTI_OPEN_COMMUNITIES,
+  TOAST_DURATION_MS,
+} from './constants';
+import { getLinkId, limitGraph, saveJsonFile } from './utils/graph';
+import type { AlgorithmMode, ColorMode, GraphData, GraphNode } from './types';
+import {
+  USE_MOCK_GRAPH,
+  fetchMockLeiden,
+  fetchMockBigClam,
+  fetchMockCommunityTopics,
+} from './mocks/graphMock';
 import './App.css';
 
-const getVisualHullRadius = (memberCount: number) =>
-50 + Math.sqrt(memberCount) * 7;
-
-const getHullRadius = (memberCount: number) =>
-60 + Math.sqrt(memberCount) * 7;
-
-const getVisualRadius = (memberCount: number) =>
-Math.min(18, 12 + memberCount * 1.5);
-
-const getCollapsedCollisionRadius = (memberCount: number) =>
-getVisualRadius(memberCount) * 1.5 + 20;
-
-// --- Пороги масштаба ---
-const NODE_LABEL_MIN_SCALE = 0.8;
-const COMMUNITY_LABEL_MIN_SCALE = 0.5;
 const MIN_ZOOM_SCALE = 0.35;
 const MAX_ZOOM_SCALE = 4;
 const INITIAL_ZOOM_SCALE = 1.2;
 
-// Сколько миллисекунд держим жёсткую заморозку после пересборки графа.
-// Должно быть >= cooldownTime в GraphView (3000): к моменту снятия фиксации
-// альфа симуляции уже остыла, поэтому снятие не вызывает рывка.
-const FROZEN_RELEASE_MS = 3500;
+const AUTHOR_RADIUS = 6;
+const COMMUNITY_RADIUS = AUTHOR_RADIUS * 1.5; // 9
 
-// Сколько кадров после пересборки дополнительно переутверждаем позиции
-// прямо в onRenderFramePost — страховка на случай, если force-graph
-// применил новые данные позже эффекта стабилизации.
-const STABILIZE_FRAMES = 10;
+type Toast = { id: string; text: string } | null;
+
+const isCommunityNode = (n: any): boolean =>
+n?.type === 'community' || String(n?.id ?? '').startsWith('community-');
 
 export default function App() {
-  const fetchLeidenData = useGraph('leiden');
-  const fetchBigClamData = useGraph('bigclam');
+  const realFetchLeiden = useGraph('leiden');
+  const realFetchBigClam = useGraph('bigclam');
 
-  const [algorithmMode, setAlgorithmMode] =
-  useState<AlgorithmMode>('leiden');
+  const fetchLeidenData = USE_MOCK_GRAPH ? fetchMockLeiden : realFetchLeiden;
+  const fetchBigClamData = USE_MOCK_GRAPH ? fetchMockBigClam : realFetchBigClam;
+
+  const [algorithmMode, setAlgorithmMode] = useState<AlgorithmMode>('bigclam');
 
   const [searchName, setSearchName] = useState('');
-  const [showAll, setShowAll] = useState(true);
   const [searchDepth, setSearchDepth] = useState(1);
-  const [vCap, setVCap] = useState<number | ''>(100);
+  const [vCap, setVCap] = useState<number | ''>(MAX_DISPLAYED_NODES);
   const [loading, setLoading] = useState(false);
   const [graphStatus, setGraphStatus] = useState<
   'loading' | 'ready' | 'empty' | 'error'
@@ -69,120 +65,76 @@ export default function App() {
   const [showHiddenLinks, setShowHiddenLinks] = useState(false);
   const [colorMode, setColorMode] = useState<ColorMode>('type');
   const [highlightCluster, setHighlightCluster] = useState(false);
-  const [communityTopics, setCommunityTopics] = useState<CommunityTopic[]>([]);
-  const [communityTopicsLoading, setCommunityTopicsLoading] = useState(false);
-  const [communityTopicsError, setCommunityTopicsError] = useState<
-  string | null
+
+  const [fullGraphData, setFullGraphData] = useState<GraphData>({
+    nodes: [],
+    links: [],
+  });
+  const [graphData, setGraphData] = useState<GraphData>({
+    nodes: [],
+    links: [],
+  });
+  const [rawGraph, setRawGraph] = useState<GraphData>({
+    nodes: [],
+    links: [],
+  });
+  const [memberships, setMemberships] = useState<Map<string, number[]>>(
+    new Map()
+  );
+
+  const lastFullJsonRef = useRef<any>(null);
+
+  const [highlightedNodeIds, setHighlightedNodeIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [mainSearchNodeId, setMainSearchNodeId] = useState<string | null>(null);
+
+  const [drilldownCommunityIds, setDrilldownCommunityIds] = useState<
+  number[] | null
   >(null);
-  const communityTopicsRequestId = useRef(0);
 
-  const [fullGraphData, setFullGraphData] = useState<{
-    nodes: any[];
-    links: any[];
-  }>({ nodes: [], links: [] });
-  const [graphData, setGraphData] = useState<{
-    nodes: any[];
-    links: any[];
-  }>({ nodes: [], links: [] });
-
-  const [rawGraph, setRawGraph] = useState<{
-    nodes: any[];
-    links: any[];
-  }>({ nodes: [], links: [] });
-  const [memberships, setMemberships] =
-  useState<Map<string, number[]>>(new Map());
-  const [expandedCommunities, setExpandedCommunities] =
-  useState<Set<number>>(new Set());
-
-  const [selectedNode, setSelectedNode] = useState<any>(null);
+  const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [filtersOnlyModalOpen, setFiltersOnlyModalOpen] = useState(false);
+  const [toast, setToast] = useState<Toast>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const selectedCommunityId =
   typeof selectedNode?.community_id === 'number'
   ? selectedNode.community_id
   : null;
-  const fetchCommunityTopics = useCommunityTopics(
+
+  const realFetchCommunityTopics = useCommunityTopics(
     algorithmMode,
     selectedCommunityId
   );
+  const fetchCommunityTopics = USE_MOCK_GRAPH
+  ? () => fetchMockCommunityTopics(algorithmMode, selectedCommunityId)
+  : realFetchCommunityTopics;
 
   const viewportRef = useRef<HTMLDivElement>(null!);
   const graphRef = useRef<any>(null);
   const [viewportSize, setViewportSize] = useState({ w: 0, h: 0 });
 
-  // Кэш позиций узлов: id → {x, y}. Живёт в App, чтобы:
-  //  - useHierarchicalGraph читал его при пересборке;
-  //  - handleBigClamNodeClick писал туда позиции ВСЕХ узлов и кольцо новичков;
-  //  - стабилизация возвращала всем узлам кэшированные координаты с fx/fy;
-  //  - onRenderFramePost обновлял позиции якорей из живого графа.
-  const positionCacheRef = useRef<Map<string, { x: number; y: number }>>(
-    new Map()
-  );
+  const clickTimerRef = useRef<number | null>(null);
+  const pendingClickNodeRef = useRef<GraphNode | null>(null);
 
-  // Таймер снятия заморозки после пересборки.
-  const frozenReleaseTimerRef = useRef<number | null>(null);
-
-  // Счётчик кадров, в которые дополнительно переутверждаем позиции.
-  const stabilizeFramesRef = useRef(0);
-
-  // Флаг «стартовый зум уже сделан» — не даём камере прыгать при каждом
-  // раскрытии/сворачивании сообщества (главный источник видимых рывков).
-  const zoomDoneRef = useRef(false);
-
-  // Ключ кэша для узла: scene-id или originalNodeId — на случай, если хук
-  // переименовал id участника при пересборке.
-  const cacheKeyFor = (n: any): string | null => {
-    if (n?.id != null && positionCacheRef.current.has(String(n.id))) {
-      return String(n.id);
+  const showToast = useCallback((text: string) => {
+    if (toastTimerRef.current != null) {
+      window.clearTimeout(toastTimerRef.current);
     }
-    if (
-      n?.originalNodeId != null &&
-      positionCacheRef.current.has(String(n.originalNodeId))
-    ) {
-      return String(n.originalNodeId);
-    }
-    return null;
-  };
-
-  // Возвращает всем узлам кэшированные позиции и ЖЁСТКО фиксирует их (fx/fy).
-  // Узлы без кэша ставим у центроида сцены — вместо случайного разброса d3.
-  const applyStabilization = (nodes: any[]) => {
-    if (!nodes.length || positionCacheRef.current.size === 0) return;
-
-    let cx = 0;
-    let cy = 0;
-    for (const p of positionCacheRef.current.values()) {
-      cx += p.x;
-      cy += p.y;
-    }
-    const cacheSize = positionCacheRef.current.size;
-    cx /= cacheSize;
-    cy /= cacheSize;
-
-    for (const node of nodes) {
-      const key = cacheKeyFor(node);
-      const pos = key ? positionCacheRef.current.get(key)! : null;
-      const target = pos ?? {
-        x: cx + (Math.random() - 0.5) * 120,
-        y: cy + (Math.random() - 0.5) * 120,
-      };
-      if (!pos) {
-        positionCacheRef.current.set(String(node.id), target);
-      }
-      node.x = target.x;
-      node.y = target.y;
-      node.fx = target.x;
-      node.fy = target.y;
-      node.vx = 0;
-      node.vy = 0;
-    }
-  };
+    setToast({ id: String(Date.now()), text });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, TOAST_DURATION_MS);
+  }, []);
 
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-
     const update = () => {
       const r = el.getBoundingClientRect();
       if (r.width <= 1 || r.height <= 1) return;
@@ -191,29 +143,17 @@ export default function App() {
                       h: Math.max(1, Math.floor(r.height)),
       });
     };
-
     const ro = new ResizeObserver(update);
     ro.observe(el);
     update();
-    const frameIds: number[] = [];
-    frameIds.push(requestAnimationFrame(update));
-    frameIds.push(requestAnimationFrame(() => {
-      update();
-      frameIds.push(requestAnimationFrame(update));
-    }));
     window.addEventListener('resize', update);
-
     return () => {
       ro.disconnect();
-      frameIds.forEach((frameId) => cancelAnimationFrame(frameId));
       window.removeEventListener('resize', update);
     };
   }, [algorithmMode]);
 
-  const reloadLeidenGraph = async (): Promise<{
-    nodes: any[];
-    links: any[];
-  }> => {
+  const reloadLeidenGraph = useCallback(async (): Promise<GraphData> => {
     setLoading(true);
     setGraphStatus('loading');
     try {
@@ -221,6 +161,7 @@ export default function App() {
       const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
       const links = Array.isArray(data?.links) ? data.links : [];
       const full = { nodes, links };
+      lastFullJsonRef.current = full;
       setFullGraphData(full);
       setGraphData(full);
       setSelectedNode(null);
@@ -229,6 +170,7 @@ export default function App() {
     } catch (error) {
       console.error('Leiden graph API error:', error);
       const empty = { nodes: [], links: [] };
+      lastFullJsonRef.current = empty;
       setFullGraphData(empty);
       setGraphData(empty);
       setGraphStatus('error');
@@ -236,31 +178,32 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [fetchLeidenData]);
 
   useEffect(() => {
     let isMounted = true;
-
     async function loadMode() {
       setLoading(true);
       setGraphStatus('loading');
       setSelectedNode(null);
-      zoomDoneRef.current = false;
-      positionCacheRef.current.clear();
+      setHighlightedNodeIds(new Set());
+      setMainSearchNodeId(null);
+      setDrilldownCommunityIds(null);
 
       try {
         if (algorithmMode === 'leiden') {
           await reloadLeidenGraph();
           return;
         }
-
+        // Бэкенд в bigclam отдаёт nodes = только сообщества,
+        // авторов (если есть) — отдельным полем, которое пока не используем.
         const { memberships: membershipMap, nodes, links } =
         await fetchBigClamData();
         if (!isMounted) return;
-
         setMemberships(membershipMap);
-        setExpandedCommunities(new Set());
-        setRawGraph({ nodes, links });
+        const full = { nodes, links };
+        lastFullJsonRef.current = full;
+        setRawGraph(full);
         setGraphStatus(
           nodes.length === 0 || membershipMap.size === 0 ? 'empty' : 'ready'
         );
@@ -273,31 +216,104 @@ export default function App() {
         if (isMounted) setLoading(false);
       }
     }
-
     loadMode();
     return () => {
       isMounted = false;
     };
-  }, [algorithmMode, fetchBigClamData]);
+  }, [algorithmMode, fetchBigClamData, reloadLeidenGraph]);
 
-  const displayBigClamGraph = useHierarchicalGraph(
-    rawGraph,
-    memberships,
-    expandedCommunities,
-    positionCacheRef
-  );
-  const currentGraphData =
-  algorithmMode === 'bigclam' ? displayBigClamGraph : graphData;
-
-  const toggleHighlightCluster = () => {
-    const enabled = !highlightCluster;
-    setHighlightCluster(enabled);
-
-    if (!enabled) {
-      setCommunityTopicsLoading(false);
-      setCommunityTopicsError(null);
+  // --- Итоговые данные для отображения (с лимитом), мемоизированы ---
+  const limited = useMemo(() => {
+    let source: GraphData;
+    if (algorithmMode === 'bigclam') {
+      // Бэкенд уже отдаёт только сообщества — фильтровать нечего.
+      source = rawGraph;
+    } else if (drilldownCommunityIds && drilldownCommunityIds.length > 0) {
+      const wanted = new Set<string>();
+      for (const [id, comms] of memberships) {
+        if (drilldownCommunityIds.some((c) => comms.includes(c))) {
+          wanted.add(id);
+        }
+      }
+      const nodes = fullGraphData.nodes.filter((n) =>
+      wanted.has(String(n.id))
+      );
+      const ids = new Set(nodes.map((n) => String(n.id)));
+      const links = fullGraphData.links.filter(
+        (l) => ids.has(getLinkId(l.source)) && ids.has(getLinkId(l.target))
+      );
+      source = { nodes, links };
+    } else {
+      source = graphData;
     }
-  };
+    const cap = vCap === '' ? MAX_DISPLAYED_NODES : vCap;
+    return limitGraph(source, Math.min(cap, MAX_DISPLAYED_NODES));
+  }, [
+    algorithmMode,
+    rawGraph,
+    drilldownCommunityIds,
+    memberships,
+    fullGraphData,
+    graphData,
+    vCap,
+  ]);
+
+  useEffect(() => {
+    if (limited.truncated) {
+      showToast(
+        `Граф слишком большой: показано ${limited.data.nodes.length} из ${limited.total} вершин.`
+      );
+    }
+  }, [limited.truncated, limited.total, limited.data.nodes.length, showToast]);
+
+  // --- Физика ---
+  useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph) return;
+    if (limited.data.nodes.length === 0) return;
+
+    const isBigclam = algorithmMode === 'bigclam';
+    const nodeCount = limited.data.nodes.length;
+
+    const chargeStrength = isBigclam
+    ? -Math.max(250, Math.min(900, nodeCount * 60))
+    : -Math.max(80, Math.min(300, nodeCount * 3));
+
+    const linkDistance = isBigclam
+    ? Math.max(80, Math.min(160, Math.sqrt(nodeCount) * 40))
+    : Math.max(40, Math.min(90, Math.sqrt(nodeCount) * 9));
+
+    const linkStrength = isBigclam ? 0.4 : 0.2;
+
+    graph.d3Force('charge')?.strength(chargeStrength);
+    graph.d3Force('link')?.distance(linkDistance).strength(linkStrength);
+
+    if (isBigclam) {
+      graph.d3Force(
+        'collide',
+        d3
+        .forceCollide((node: any) => {
+          if (isCommunityNode(node)) return COMMUNITY_RADIUS + 6;
+          return AUTHOR_RADIUS + 4;
+        })
+        .strength(0.7)
+        .iterations(1)
+      );
+    } else {
+      graph.d3Force('collide', null);
+    }
+
+    graph.d3Force('center')?.strength(isBigclam ? 0.06 : 0.03);
+
+    graph.d3ReheatSimulation?.();
+  }, [algorithmMode, limited.data.nodes.length, limited.data.links.length]);
+
+  const [communityTopics, setCommunityTopics] = useState<CommunityTopic[]>([]);
+  const [communityTopicsLoading, setCommunityTopicsLoading] = useState(false);
+  const [communityTopicsError, setCommunityTopicsError] = useState<
+  string | null
+  >(null);
+  const communityTopicsRequestId = useRef(0);
 
   useEffect(() => {
     communityTopicsRequestId.current += 1;
@@ -308,7 +324,6 @@ export default function App() {
       setCommunityTopicsLoading(false);
       return;
     }
-
     setCommunityTopicsLoading(true);
     fetchCommunityTopics()
     .then((topics) => {
@@ -329,24 +344,30 @@ export default function App() {
     });
   }, [algorithmMode, selectedCommunityId, fetchCommunityTopics]);
 
-  const handleLeidenSearch = async (event?: React.FormEvent) => {
-    if (event) event.preventDefault();
-    if (algorithmMode === 'bigclam') return;
+  const applyFiltersAndSearch = useCallback(async () => {
+    setSearchModalOpen(false);
+    setFiltersOnlyModalOpen(false);
+
+    if (algorithmMode === 'bigclam') {
+      return;
+    }
 
     const full = await reloadLeidenGraph();
     const baseLinks = showHiddenLinks
     ? full.links
-    : full.links.filter((link: any) => !link.isHidden);
+    : full.links.filter((link) => !link.isHidden);
 
-    if (showAll || !searchName.trim()) {
+    if (!searchName.trim()) {
       setGraphData({ nodes: full.nodes, links: baseLinks });
+      setMainSearchNodeId(null);
+      setHighlightedNodeIds(new Set());
       return;
     }
 
     const targetNode = full.nodes.find(
-      (node: any) =>
-      node.name.toLowerCase().includes(searchName.toLowerCase()) ||
-      node.id === searchName
+      (n) =>
+      String(n.name).toLowerCase().includes(searchName.toLowerCase()) ||
+      String(n.id) === searchName
     );
     if (!targetNode) {
       setGraphData({ nodes: [], links: [] });
@@ -355,328 +376,147 @@ export default function App() {
     }
 
     setSelectedNode(targetNode);
-    const visited = new Set<string>([targetNode.id]);
-    let current = new Set<string>([targetNode.id]);
-
+    setMainSearchNodeId(String(targetNode.id));
+    const visited = new Set<string>([String(targetNode.id)]);
+    let current = new Set<string>([String(targetNode.id)]);
     for (let depth = 0; depth < searchDepth; depth++) {
       const next = new Set<string>();
-      baseLinks.forEach((link: any) => {
-        const source = getLinkId(link.source);
-        const target = getLinkId(link.target);
-        if (current.has(source) && !visited.has(target)) {
-          visited.add(target);
-          next.add(target);
+      baseLinks.forEach((link) => {
+        const s = getLinkId(link.source);
+        const t = getLinkId(link.target);
+        if (current.has(s) && !visited.has(t)) {
+          visited.add(t);
+          next.add(t);
         }
-        if (current.has(target) && !visited.has(source)) {
-          visited.add(source);
-          next.add(source);
+        if (current.has(t) && !visited.has(s)) {
+          visited.add(s);
+          next.add(s);
         }
       });
       if (!next.size) break;
       current = next;
     }
-
-    const filteredLinks = baseLinks.filter((link: any) => {
-      const source = getLinkId(link.source);
-      const target = getLinkId(link.target);
-      return visited.has(source) && visited.has(target);
+    const filteredLinks = baseLinks.filter((link) => {
+      const s = getLinkId(link.source);
+      const t = getLinkId(link.target);
+      return visited.has(s) && visited.has(t);
     });
-    let filteredNodes = full.nodes.filter((node: any) =>
-    visited.has(node.id)
-    );
-    if (vCap !== '' && filteredNodes.length > vCap) {
-      filteredNodes = filteredNodes.slice(0, vCap);
-    }
+    const filteredNodes = full.nodes.filter((n) => visited.has(String(n.id)));
     setGraphData({ nodes: filteredNodes, links: filteredLinks });
+    setHighlightedNodeIds(new Set([String(targetNode.id)]));
+  }, [
+    algorithmMode,
+    reloadLeidenGraph,
+    showHiddenLinks,
+    searchName,
+    searchDepth,
+  ]);
+
+  const switchAlgorithmMode = (mode: AlgorithmMode) => {
+    if (mode === algorithmMode) return;
+    setAlgorithmMode(mode);
+    setSelectedNode(null);
+    setHighlightedNodeIds(new Set());
+    setMainSearchNodeId(null);
+    setDrilldownCommunityIds(null);
+    setGraphData({ nodes: [], links: [] });
+    setFullGraphData({ nodes: [], links: [] });
+    setRawGraph({ nodes: [], links: [] });
+    setMemberships(new Map());
   };
 
-  const toggleHiddenLinks = (checked: boolean) => {
-    setShowHiddenLinks(checked);
-    if (algorithmMode === 'bigclam') return;
-
-    const baseLinks = checked
-    ? fullGraphData.links
-    : fullGraphData.links.filter((link: any) => !link.isHidden);
-
-    if (showAll || !searchName.trim()) {
-      setGraphData({ nodes: fullGraphData.nodes, links: baseLinks });
-    } else {
-      const nodeIds = new Set(graphData.nodes.map((node: any) => node.id));
-      const filteredLinks = baseLinks.filter((link: any) => {
-        const source = getLinkId(link.source);
-        const target = getLinkId(link.target);
-        return nodeIds.has(source) && nodeIds.has(target);
-      });
-      setGraphData((previous) => ({
-        ...previous,
-        links: filteredLinks,
-      }));
+  const onNodeClick = (node: GraphNode) => {
+    if (clickTimerRef.current != null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
     }
+    pendingClickNodeRef.current = node;
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      const n = pendingClickNodeRef.current;
+      pendingClickNodeRef.current = null;
+      if (n) handleSingleClick(n);
+    }, DOUBLE_CLICK_MS);
   };
 
-  const handleShowAllChange = (checked: boolean) => {
-    setShowAll(checked);
-    if (algorithmMode === 'leiden' && checked) {
-      setSearchName('');
-      reloadLeidenGraph();
-    }
-  };
-
-  // Физика BigCLAM. Силы фиксируем по rawGraph.nodes.length,
-  // чтобы раскрытие/сворачивание не меняло глобальную физику.
-  useEffect(() => {
-    if (algorithmMode !== 'bigclam') return;
-    const graph = graphRef.current;
-    if (!graph) return;
-
-    const nodeCount = rawGraph.nodes.length;
-    const chargeStrength = -Math.max(250, Math.min(1200, nodeCount * 0.6));
-    const baseLinkDistance = Math.max(
-      100,
-      Math.min(400, Math.sqrt(nodeCount) * 12)
-    );
-
-    graph.d3Force('charge')?.strength(chargeStrength);
-
-    graph.d3Force('link')
-    ?.distance((link: any) => {
-      if (link.isInvisible) {
-        const sourceId =
-        typeof link.source === 'object' ? link.source.id : link.source;
-        const communityId = Number(
-          String(sourceId).replace('community-', '')
-        );
-        if (Number.isFinite(communityId)) {
-          const bounds = getCommunityHullBounds(
-            displayBigClamGraph.nodes,
-            communityId,
-            getHullRadius
-          );
-          return Math.max(24, bounds.radius * 0.7);
-        }
-        return baseLinkDistance;
-      }
-      return baseLinkDistance;
-    })
-    .strength((link: any) => {
-      if (link.isInvisible) return 0.05;
-      return nodeCount > 1000 ? 0.15 : nodeCount > 300 ? 0.25 : 0.4;
-    });
-
-    graph.d3Force(
-      'collision',
-      d3
-      .forceCollide((node: any) => {
-        if (node.isCommunity && !node.isAnchor) {
-          return getCollapsedCollisionRadius(node.memberCount || 0);
-        }
-        if (node.isAnchor) {
-          const communityId = Number(
-            String(node.id).replace('community-', '')
-          );
-          if (Number.isFinite(communityId)) {
-            const bounds = getCommunityHullBounds(
-              displayBigClamGraph.nodes,
-              communityId,
-              getHullRadius
-            );
-            return bounds.radius + 30;
-          }
-          return getHullRadius(node.memberCount || 0) + 30;
-        }
-        return 8;
-      })
-      .strength(1)
-      .iterations(2)
-    );
-  }, [algorithmMode, expandedCommunities, displayBigClamGraph.nodes, rawGraph.nodes.length]);
-
-  // Стабилизация сцены после пересборки иерархии.
-  // Пересборка создаёт НОВЫЕ объекты узлов: без позиций d3 раскидывает их
-  // случайно, а force-graph перезапускает симуляцию. Поэтому:
-  //   1) всем узлам с кэшем возвращаем позицию и жёстко фиксируем fx/fy;
-  //   2) узлы без кэша ставим у центроида (не даём случайного разброса);
-  //   3) первые кадры дублируем фиксацию в onRenderFramePost;
-  //   4) после остывания физики снимаем фиксацию — двигаться уже нечему.
-  useEffect(() => {
-    if (algorithmMode !== 'bigclam') return;
-    const graph = graphRef.current;
-    if (!graph) return;
-    const nodes: any[] = graph.graphData?.()?.nodes ?? [];
-    if (!nodes.length) return;
-
-    applyStabilization(nodes);
-
-    if (positionCacheRef.current.size > 0) {
-      stabilizeFramesRef.current = STABILIZE_FRAMES;
-    }
-
-    if (frozenReleaseTimerRef.current != null) {
-      window.clearTimeout(frozenReleaseTimerRef.current);
-    }
-    frozenReleaseTimerRef.current = window.setTimeout(() => {
-      const live: any[] = graphRef.current?.graphData?.()?.nodes ?? [];
-      for (const m of live) {
-        if (!m.isAnchor) {
-          m.fx = null;
-          m.fy = null;
-        }
-      }
-    }, FROZEN_RELEASE_MS);
-  }, [displayBigClamGraph, algorithmMode]);
-
-  const handleBigClamNodeClick = (node: any) => {
-    if (node.isCommunity) {
-      const communityId = parseInt(node.id.split('-')[1], 10);
-      const anchorId = `community-${communityId}`;
-
-      const liveNodes = graphRef.current?.graphData?.()?.nodes;
-      const liveList = Array.isArray(liveNodes) ? liveNodes : [];
-
-      // 1. Кэшируем позиции ВСЕХ живых узлов до пересборки.
-      for (const n of liveList) {
-        if (typeof n.x === 'number' && typeof n.y === 'number') {
-          positionCacheRef.current.set(String(n.id), {
-            x: n.x,
-            y: n.y,
-          });
-        }
-      }
-
-      const wasExpanded = expandedCommunities.has(communityId);
-      const next = new Set(expandedCommunities);
-      if (wasExpanded) next.delete(communityId);
-      else next.add(communityId);
-
-      // 2. При РАСКРЫТИИ заранее раскладываем участников кольцом вокруг якоря
-      //    прямо в кэш — до пересборки графа. Тогда ни хук, ни стабилизатор
-      //    не дадут новичкам случайных стартовых позиций.
-      if (!wasExpanded) {
-        let anchorPos = positionCacheRef.current.get(anchorId);
-        if (!anchorPos) {
-          const liveAnchor = liveList.find(
-            (n: any) => String(n.id) === anchorId
-          );
-          if (liveAnchor && typeof liveAnchor.x === 'number') {
-            anchorPos = { x: liveAnchor.x, y: liveAnchor.y };
-            positionCacheRef.current.set(anchorId, anchorPos);
-          }
-        }
-
-        if (anchorPos) {
-          const onScene = new Set(liveList.map((n: any) => String(n.id)));
-          const newcomers: string[] = [];
-          for (const [id, comms] of memberships) {
-            if (comms.includes(communityId) && !onScene.has(id)) {
-              newcomers.push(id);
-            }
-          }
-
-          const total = Math.max(1, newcomers.length);
-          const ringRadius =
-          getVisualHullRadius(node.memberCount || newcomers.length) * 0.8;
-          const phase = ((communityId * 137.508) / 180) * Math.PI;
-
-          newcomers.forEach((id, idx) => {
-            const angle = phase + (idx / total) * 2 * Math.PI;
-            const jitter = 0.75 + Math.random() * 0.5;
-            positionCacheRef.current.set(id, {
-              x: anchorPos!.x + Math.cos(angle) * ringRadius * jitter,
-                                         y: anchorPos!.y + Math.sin(angle) * ringRadius * jitter,
-            });
-          });
-        }
-      }
-
-      setSelectedNode({
-        ...node,
-        community_id: communityId,
-        type: 'community',
-      });
-      setRightOpen(true);
-      setExpandedCommunities(next);
-      return;
-    }
-
-    setSelectedNode({
-      ...node,
-      id: node.originalNodeId ?? node.id,
-      community_id:
-      node.parentCommunityId ??
-      memberships.get(node.originalNodeId ?? node.id)?.[0] ??
-      node.community_id,
-    });
+  const handleSingleClick = (node: GraphNode) => {
+    setSelectedNode(node);
     setRightOpen(true);
   };
 
-  const bigClamNodeCanvasObject = (
-    node: any,
-    ctx: CanvasRenderingContext2D,
-    globalScale: number
-  ) => {
-    const posX = node.x ?? 0;
-    const posY = node.y ?? 0;
-    const fontSize = Math.max(4, 12 / globalScale);
-
-    if (node.isAnchor) {
-      ctx.beginPath();
-      ctx.arc(posX, posY, 8, 0, 2 * Math.PI);
-      ctx.fillStyle = '#eb2f96';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2 / globalScale;
-      ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.font = `bold ${7 / globalScale}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('×', posX, posY);
-      return;
+  const onNodeDoubleClick = (node: GraphNode) => {
+    if (clickTimerRef.current != null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
     }
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    if (node.isCommunity) {
-      const radius = getVisualRadius(node.memberCount || 0);
-      ctx.beginPath();
-      ctx.arc(posX, posY, radius, 0, 2 * Math.PI);
-      ctx.fillStyle = '#eb2f96';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2 / globalScale;
-      ctx.stroke();
-
-      if (globalScale >= COMMUNITY_LABEL_MIN_SCALE) {
-        ctx.fillStyle = '#fff';
-        ctx.font = `bold ${fontSize * 0.9}px sans-serif`;
-        ctx.fillText(node.name || '', posX, posY - 2);
-        if (node.memberCount) {
-          ctx.font = `${fontSize * 0.7}px sans-serif`;
-          ctx.fillText(`(${node.memberCount})`, posX, posY + 8 / globalScale);
-        }
-      }
-      return;
-    }
-
-    ctx.beginPath();
-    ctx.arc(posX, posY, 6, 0, 2 * Math.PI);
-    ctx.fillStyle = '#1890ff';
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5 / globalScale;
-    ctx.stroke();
-
-    if (globalScale >= NODE_LABEL_MIN_SCALE) {
-      ctx.fillStyle = '#fff';
-      ctx.font = `${fontSize}px sans-serif`;
-      ctx.fillText(node.name || '', posX, posY + 12 / globalScale);
-    }
+    pendingClickNodeRef.current = null;
+    handleDoubleClick(node);
   };
 
-  // Стартовый зум — ОДИН раз за загрузку данных.
-  // Раньше эффект зависел от currentGraphData и камера заново прыгала к 1.2
-  // при каждом раскрытии сообщества — это выглядело как телепортация сцены.
+  const handleDoubleClick = (node: GraphNode) => {
+    if (algorithmMode !== 'bigclam') return;
+    if (!isCommunityNode(node)) return;
+
+    const communityId = Number(String(node.id).replace('community-', ''));
+    if (!Number.isFinite(communityId)) return;
+
+    let ids: number[] = [];
+    if (highlightedNodeIds.size > 0) {
+      for (const id of highlightedNodeIds) {
+        if (String(id).startsWith('community-')) {
+          const cid = Number(String(id).replace('community-', ''));
+          if (Number.isFinite(cid)) ids.push(cid);
+        }
+      }
+    }
+    if (!ids.length) ids = [communityId];
+    ids = ids.slice(0, MAX_MULTI_OPEN_COMMUNITIES);
+
+    setDrilldownCommunityIds(ids);
+    setAlgorithmMode('leiden');
+    setSelectedNode(null);
+    setHighlightedNodeIds(new Set());
+    setMainSearchNodeId(null);
+  };
+
+  const onNodeRightClick = (node: GraphNode) => {
+    if (algorithmMode !== 'bigclam') return;
+    if (!isCommunityNode(node)) return;
+    if (!node?.id) return;
+    setHighlightedNodeIds((prev) => {
+      const next = new Set(prev);
+      const id = String(node.id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const onBackgroundClick = () => {
+    if (clickTimerRef.current != null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    pendingClickNodeRef.current = null;
+    setSelectedNode(null);
+  };
+
+  const backToCommunities = () => {
+    setDrilldownCommunityIds(null);
+    setAlgorithmMode('bigclam');
+    setSelectedNode(null);
+    setHighlightedNodeIds(new Set());
+    setMainSearchNodeId(null);
+  };
+
+  const downloadGraph = async () => {
+    const json = lastFullJsonRef.current ?? { nodes: [], links: [] };
+    const date = new Date().toISOString().slice(0, 10);
+    const name = `graph-${algorithmMode}-${date}.json`;
+    await saveJsonFile(json, name);
+  };
+
+  const zoomDoneRef = useRef(false);
   useEffect(() => {
     if (graphStatus === 'loading') {
       zoomDoneRef.current = false;
@@ -685,55 +525,113 @@ export default function App() {
     if (graphStatus !== 'ready' || zoomDoneRef.current) return;
     const graph = graphRef.current;
     if (!graph) return;
-
     const timer = window.setTimeout(() => {
       graph.zoomTo?.(INITIAL_ZOOM_SCALE, 400);
       zoomDoneRef.current = true;
     }, 600);
-
     return () => window.clearTimeout(timer);
   }, [graphStatus, algorithmMode]);
 
+  const nodeCanvasObject = (
+    node: any,
+    ctx: CanvasRenderingContext2D,
+    scale: number
+  ) => {
+    const isCommunity = isCommunityNode(node) && algorithmMode === 'bigclam';
+    const baseRadius = isCommunity ? COMMUNITY_RADIUS : AUTHOR_RADIUS;
+    const x = node.x ?? 0;
+    const y = node.y ?? 0;
+    const highlighted = highlightedNodeIds.has(String(node.id));
+    const isMain =
+    mainSearchNodeId != null && String(node.id) === mainSearchNodeId;
+
+    ctx.beginPath();
+    ctx.arc(x, y, baseRadius, 0, 2 * Math.PI);
+    if (isCommunity) {
+      ctx.fillStyle = '#eb2f96';
+    } else if (highlightCluster) {
+      const cid = node.community_id;
+      ctx.fillStyle =
+      cid == null ? '#555555' : `hsl(${(cid * 137.508) % 360} 70% 55%)`;
+    } else if (colorMode === 'geo') {
+      ctx.fillStyle = node.location === 'INT' ? '#ff4d4f' : '#1890ff';
+    } else {
+      ctx.fillStyle = node.type === 'project' ? '#52c41a' : '#1890ff';
+    }
+    ctx.fill();
+
+    if (highlighted || isMain) {
+      ctx.setLineDash([4 / scale, 3 / scale]);
+      ctx.strokeStyle = isMain ? '#ffd666' : '#69c0ff';
+      ctx.lineWidth = Math.max(1.5, 2.5 / scale);
+    } else {
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(0.5, 1.5 / scale);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const label = node.name || '';
+    const fontSize = Math.max(4, (isCommunity ? 10 : 12) / scale);
+    if (scale >= (isCommunity ? 0.5 : 0.8) && label) {
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold ${fontSize}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        label,
+        x,
+        y + (isCommunity ? -2 : baseRadius + 10 / scale)
+      );
+      if (isCommunity && node.memberCount) {
+        ctx.font = `${fontSize * 0.8}px sans-serif`;
+        ctx.fillText(`(${node.memberCount})`, x, y + 9 / scale);
+      }
+    }
+  };
+
   return (
     <div className="app-container">
-    <SearchPanel
-    searchName={searchName}
-    setSearchName={setSearchName}
-    showAll={showAll}
-    onShowAllChange={handleShowAllChange}
-    searchDepth={searchDepth}
-    setSearchDepth={setSearchDepth}
-    vCap={vCap}
-    setVCap={setVCap}
-    loading={loading}
-    onSubmit={handleLeidenSearch}
-    showHiddenLinks={showHiddenLinks}
-    onToggleHiddenLinks={toggleHiddenLinks}
-    colorMode={colorMode}
-    setColorMode={setColorMode}
-    highlightCluster={highlightCluster}
-    onToggleHighlightCluster={toggleHighlightCluster}
-    algorithmMode={algorithmMode}
-    onAlgorithmModeChange={(mode) => {
-      if (mode === algorithmMode) return;
-      setAlgorithmMode(mode);
-      setSelectedNode(null);
-      setExpandedCommunities(new Set());
-      // Сброс кэша выполняется в loadMode (positionCacheRef.current.clear()),
-      // здесь чистим только данные, чтобы не гонять очистку дважды.
-      setRawGraph({ nodes: [], links: [] });
-      setMemberships(new Map());
-      setGraphData({ nodes: [], links: [] });
-      setFullGraphData({ nodes: [], links: [] });
-    }}
-    leftOpen={leftOpen}
-    onToggleLeft={() => setLeftOpen((value) => !value)}
-    />
+    <ChatPanel open={leftOpen} onToggle={() => setLeftOpen((v) => !v)} />
 
     <div className="graph-stage">
+    <div className="mode-switch">
+    <button
+    type="button"
+    className={`mode-btn ${
+      algorithmMode === 'bigclam' ? 'active' : ''
+    }`}
+    onClick={() => switchAlgorithmMode('bigclam')}
+    >
+    Сообщества
+    </button>
+    <button
+    type="button"
+    className={`mode-btn ${
+      algorithmMode === 'leiden' ? 'active' : ''
+    }`}
+    onClick={() => switchAlgorithmMode('leiden')}
+    >
+    Авторы
+    </button>
+    </div>
+
+    {drilldownCommunityIds && drilldownCommunityIds.length > 0 && (
+      <button
+      type="button"
+      className="back-to-communities-floating"
+      onClick={backToCommunities}
+      >
+      ← Назад к сообществам
+      </button>
+    )}
+
     <GraphView
-    key={`graph-${algorithmMode}`}
-    graphData={currentGraphData}
+    key={`graph-${algorithmMode}-${
+      drilldownCommunityIds?.join(',') ?? 'none'
+    }`}
+    graphData={limited.data}
     viewportSize={viewportSize}
     viewportRef={viewportRef}
     graphRef={graphRef}
@@ -741,85 +639,35 @@ export default function App() {
     highlightCluster={highlightCluster}
     minZoom={MIN_ZOOM_SCALE}
     maxZoom={MAX_ZOOM_SCALE}
-    nodeCanvasObject={
-      algorithmMode === 'bigclam'
-      ? bigClamNodeCanvasObject
-      : undefined
-    }
-    onRenderFramePost={
-      algorithmMode === 'bigclam'
-  ? (ctx: CanvasRenderingContext2D) => {
-    // Страховка: первые кадры после пересборки переутверждаем
-    // позиции независимо от тайминга эффектов.
-    if (stabilizeFramesRef.current > 0) {
-      stabilizeFramesRef.current -= 1;
-      const liveNodes =
-      graphRef.current?.graphData?.()?.nodes;
-      if (Array.isArray(liveNodes)) {
-        applyStabilization(liveNodes);
+    nodeCanvasObject={nodeCanvasObject}
+    onNodeClick={(node: any) => {
+      if (
+        pendingClickNodeRef.current &&
+        pendingClickNodeRef.current.id === node.id
+      ) {
+        onNodeDoubleClick(node);
+      } else {
+        onNodeClick(node);
       }
-    }
-
-    drawCommunityHulls({
-      ctx,
-      nodes: displayBigClamGraph.nodes,
-      expandedCommunities,
-      getRadius: getVisualHullRadius,
-    });
-
-    // Якоря раскрытых сообществ держим на месте постоянно.
-    const liveNodes = graphRef.current?.graphData?.()?.nodes;
-    if (Array.isArray(liveNodes)) {
-      for (const n of liveNodes) {
-        if (
-          n.isAnchor &&
-          typeof n.x === 'number' &&
-          typeof n.y === 'number'
-        ) {
-          if (n.fx == null || n.fy == null) {
-            n.fx = n.x;
-            n.fy = n.y;
-          }
-          positionCacheRef.current.set(String(n.id), {
-            x: n.x,
-            y: n.y,
-          });
-        }
-      }
-    }
-  }
-  : undefined
-    }
+    }}
+    onNodeRightClick={onNodeRightClick}
+    onBackgroundClick={onBackgroundClick}
     linkColor={
       algorithmMode === 'bigclam'
-      ? (link: any) =>
-      link.isInvisible
-      ? 'rgba(0,0,0,0)'
-  : link.isHidden
-  ? '#ff4d4f'
-  : 'rgba(255,255,255,0.3)'
-  : undefined
+      ? () => 'rgba(255,255,255,0.45)'
+      : (link: any) =>
+      link.isHidden && showHiddenLinks
+      ? '#ff4d4f'
+      : 'rgba(255,255,255,0.3)'
     }
     linkWidth={
       algorithmMode === 'bigclam'
-      ? (link: any) =>
-      link.isInvisible ? 0 : link.isHidden ? 2 : 1
-      : undefined
+  ? () => 1.5
+  : (link: any) => (link.isHidden ? 2 : 1)
     }
-    linkDirectionalParticles={
-      algorithmMode === 'bigclam'
-  ? (link: any) => (link.isHidden ? 3 : 0)
-  : undefined
-    }
-    onNodeClick={(node: any) => {
-      if (algorithmMode === 'bigclam') {
-        handleBigClamNodeClick(node);
-      } else {
-        setSelectedNode(node);
-        setRightOpen(true);
-      }
-    }}
+    linkDirectionalParticles={() => 0}
     />
+
     {loading && (
       <div className="graph-status graph-status-loading">
       Сервер обрабатывает данные…
@@ -842,12 +690,52 @@ export default function App() {
     <InfoPanel
     selectedNode={selectedNode}
     rightOpen={rightOpen}
-    onToggleRight={() => setRightOpen((value) => !value)}
+    onToggleRight={() => setRightOpen((v) => !v)}
     showCommunityTopics={selectedCommunityId !== null}
     communityTopics={communityTopics}
     communityTopicsLoading={communityTopicsLoading}
     communityTopicsError={communityTopicsError}
+    onOpenFilters={() => setFiltersOnlyModalOpen(true)}
+    onDownloadGraph={downloadGraph}
+    downloadDisabled={
+      algorithmMode === 'bigclam'
+  ? rawGraph.nodes.length === 0
+  : fullGraphData.nodes.length === 0
+    }
+    backToCommunitiesVisible={Boolean(
+      drilldownCommunityIds && drilldownCommunityIds.length > 0
+    )}
+    onBackToCommunities={backToCommunities}
     />
+
+    <SearchModal
+    open={searchModalOpen || filtersOnlyModalOpen}
+    onClose={() => {
+      setSearchModalOpen(false);
+      setFiltersOnlyModalOpen(false);
+    }}
+    searchName={searchName}
+    setSearchName={setSearchName}
+    searchDepth={searchDepth}
+    setSearchDepth={setSearchDepth}
+    vCap={vCap}
+    setVCap={setVCap}
+    showHiddenLinks={showHiddenLinks}
+    setShowHiddenLinks={setShowHiddenLinks}
+    colorMode={colorMode}
+    setColorMode={setColorMode}
+    highlightCluster={highlightCluster}
+    setHighlightCluster={setHighlightCluster}
+    onApply={applyFiltersAndSearch}
+    loading={loading}
+    algorithmMode={algorithmMode}
+    />
+
+    {toast && (
+      <div className="toast" role="status">
+      {toast.text}
+      </div>
+    )}
     </div>
   );
 }

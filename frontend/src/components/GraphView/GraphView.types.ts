@@ -1,6 +1,6 @@
 // src/components/GraphView/GraphView.types.ts
 import type { RefObject } from 'react';
-import type { ColorMode } from '../SearchPanel';
+import type { ColorMode } from '../../types';
 
 export interface GraphViewProps {
   graphData: { nodes: any[]; links: any[] };
@@ -10,6 +10,8 @@ export interface GraphViewProps {
   colorMode: ColorMode;
   highlightCluster: boolean;
   onNodeClick: (node: any) => void;
+  onNodeRightClick?: (node: any, event: MouseEvent) => void;
+  onBackgroundClick?: () => void;
   graphRef?: RefObject<any>;
   nodeCanvasObject?: (
     node: any,

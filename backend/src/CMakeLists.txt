@@ -12,6 +12,8 @@ target_sources(
     graph_engine/leiden_wrapper.cpp
     openalex/client.cpp
     openalex/parser.cpp
+    openalex/snapshot_manifest.cpp
+    openalex/snapshot_reader.cpp
     repository/author_repository.cpp
     repository/community_repository.cpp
     repository/database.cpp
@@ -39,6 +41,7 @@ target_link_libraries(
 
     PRIVATE
         CURL::libcurl
+        ZLIB::ZLIB
         nlohmann_json::nlohmann_json
         gve_leiden
         snap_bigclam_bridge

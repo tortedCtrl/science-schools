@@ -123,10 +123,36 @@ Result<Config> Config::Load() {
     config.ingest_work_batch_size =
         ReadValue<int>(json, "ingest_work_batch_size");
     config.ingest_concurrency = ReadValue<int>(json, "ingest_concurrency");
-    config.download_authors = ReadValue<bool>(json, "download_authors");
+    const auto source = json.at("ingestion").at("source").get<std::string>();
+    if (source == "api") {
+      config.ingestion_source = IngestionSource::kApi;
+    } else if (source == "database") {
+      config.ingestion_source = IngestionSource::kDatabase;
+    } else if (source == "snapshot") {
+      config.ingestion_source = IngestionSource::kSnapshot;
+    } else {
+      throw std::invalid_argument(
+          "ingestion.source must be api, database or snapshot");
+    }
+    config.snapshot_download_percent = 100.0;
+    if (config.ingestion_source == IngestionSource::kSnapshot) {
+      config.snapshot_download_percent =
+          json.at("snapshot").at("download_percent").get<double>();
+      if (!std::isfinite(config.snapshot_download_percent) ||
+          config.snapshot_download_percent <= 0.0 ||
+          config.snapshot_download_percent > 100.0) {
+        throw std::invalid_argument(
+            "snapshot.download_percent must be greater than 0 and at most 100");
+      }
+    }
+    config.pipeline_parallelism = 4;
+    if (json.contains("pipeline")) {
+      config.pipeline_parallelism =
+          json.at("pipeline").value("parallelism", 4);
+    }
+    ValidateRange(config.pipeline_parallelism, "pipeline.parallelism", 2, 256);
     config.bigclam_communities =
         ReadValue<int>(json, "bigclam_communities");
-    config.bigclam_threads = ReadValue<int>(json, "bigclam_threads");
 
     config.openalex_rps = ReadValue<double>(json, "openalex_rps");
     config.openalex_max_retries = ReadValue<int>(json, "openalex_max_retries");
@@ -152,7 +178,6 @@ Result<Config> Config::Load() {
                   50);
     ValidateRange(config.ingest_concurrency, "ingest_concurrency", 1, 64);
     ValidateRange(config.bigclam_communities, "bigclam_communities", 1, 100000);
-    ValidateRange(config.bigclam_threads, "bigclam_threads", 1, 256);
     ValidateRange(config.openalex_max_retries, "openalex_max_retries", 0, 20);
     ValidateDoubleRange(config.openalex_rps, "openalex_rps", 0.1, 100.0);
     return config;

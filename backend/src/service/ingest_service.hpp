@@ -8,6 +8,7 @@
 #include "common/rate_limiter.hpp"
 #include "domain/models.hpp"
 #include "openalex/client.hpp"
+#include "openalex/snapshot_manifest.hpp"
 #include "repository/community_repository.hpp"
 #include "repository/graph_repository.hpp"
 #include "repository/ingest_repository.hpp"
@@ -15,8 +16,8 @@
 namespace schools::service {
 
 // OpenAlex -> domain graph -> PostgreSQL. Network requests are parallelised
-// across independent author/work batches; the final write is one transaction
-// with multi-row INSERTs.
+// across independent author/work batches; graph and clustering results are
+// saved separately with multi-row INSERTs.
 class IngestService {
  public:
   IngestService(const Config& config, repository::IngestRepository& repository,
@@ -24,17 +25,14 @@ class IngestService {
                 repository::GraphRepository& graph);
 
   Result<domain::IngestResult> Run();
+  Result<domain::IngestResult> RunSnapshot(
+      const openalex::SnapshotSelection& selection);
   Result<domain::IngestResult> RunFromDatabase();
 
  private:
   Result<std::vector<domain::Author>> LoadAuthors();
   Result<std::vector<domain::Work>> LoadWorks(
       std::span<const domain::Author> authors);
-  Result<domain::IngestResult> RunAlgorithms(
-      std::span<const domain::Edge> edges,
-      std::span<const domain::ArticleTopicInput> topic_inputs,
-      domain::IngestResult result);
-
   [[nodiscard]] openalex::ClientOptions ClientOptions() const;
 
   const Config& config_;

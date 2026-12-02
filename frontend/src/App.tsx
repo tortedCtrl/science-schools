@@ -338,6 +338,36 @@ export default function App() {
   }, [algorithmMode, selectedCommunityId, fetchCommunityTopics]);
 
   
+  // A topic result already contains an author ID; request its BFS neighborhood directly.
+  const handleTopicAuthorChoose = async (authorId: number) => {
+    const cap = vCap === '' ? 1000 : vCap;
+    if (!Number.isInteger(cap) || cap < 1 || cap > 1000) {
+      setSearchError('V_cap должен быть от 1 до 1000');
+      return;
+    }
+
+    setSearchName(String(authorId));
+    setShowAll(false);
+    setSearchError(null);
+    setSearchResult(null);
+    setSelectedNode(null);
+    setLoading(true);
+    try {
+      const result = await fetchNeighborhood(algorithmMode, authorId, searchDepth, cap);
+      setSearchResult({ nodes: result.nodes, links: result.links });
+      setSelectedNode(
+        result.nodes.find((node) => String(node.id) === String(authorId)) ?? null
+      );
+      setGraphStatus(result.nodes.length > 0 ? 'ready' : 'empty');
+      setRightOpen(true);
+    } catch (error) {
+      console.error('Topic author neighborhood API error:', error);
+      setSearchError('Не удалось показать окружение автора');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGraphSearch = async (event?: React.FormEvent) => {
     event?.preventDefault();
     setSearchError(null);
@@ -740,6 +770,7 @@ export default function App() {
         highlightCluster={highlightCluster}
         onToggleHighlightCluster={toggleHighlightCluster}
         algorithmMode={algorithmMode}
+        onTopicAuthorChoose={handleTopicAuthorChoose}
         onAlgorithmModeChange={(mode) => {
           if (mode === algorithmMode) return;
           setAlgorithmMode(mode);

@@ -12,6 +12,7 @@
 
 // DTO / API Models (sent to frontend)
 #include "domain/dto/author_summary.hpp"
+#include "domain/dto/author_by_topic.hpp"
 #include "domain/dto/author_card.hpp"
 #include "domain/dto/graph_data.hpp"
 #include "domain/dto/community_summary.hpp"

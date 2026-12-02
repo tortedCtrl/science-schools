@@ -31,6 +31,8 @@ export interface SearchPanelProps {
   algorithmMode: AlgorithmMode;
   onAlgorithmModeChange: (mode: AlgorithmMode) => void;
 
+  onTopicAuthorChoose: (authorId: number) => void;
+
   leftOpen: boolean;
   onToggleLeft: () => void;
 }

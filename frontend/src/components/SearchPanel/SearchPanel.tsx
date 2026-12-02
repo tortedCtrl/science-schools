@@ -1,5 +1,6 @@
 // src/components/SearchPanel/SearchPanel.tsx
 import type { SearchPanelProps } from './SearchPanel.types';
+import { TopicExplorer } from '../TopicExplorer/TopicExplorer';
 
 export function SearchPanel({
   searchName,
@@ -20,6 +21,7 @@ export function SearchPanel({
   onToggleHighlightCluster,
   algorithmMode,
   onAlgorithmModeChange,
+  onTopicAuthorChoose,
   leftOpen,
   onToggleLeft,
 }: SearchPanelProps) {
@@ -128,6 +130,11 @@ export function SearchPanel({
             {loading ? 'Загрузка...' : 'Рассчитать граф'}
           </button>
         </form>
+
+        <TopicExplorer
+          algorithm={algorithmMode}
+          onAuthorChoose={onTopicAuthorChoose}
+        />
 
         <div className="analysis-actions-block">
           <h3>Модули восстановления РФ-связей</h3>

@@ -88,6 +88,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
+          -DBUILD_TESTING=OFF
           -DVCPKG_INSTALLED_DIR=${{ github.workspace }}/backend/build/vcpkg_installed
 
       - name: Save vcpkg packages
@@ -115,3 +116,82 @@ jobs:
             --warnings-as-errors='*' \
             -p backend/build \
             backend/src/graph_engine/snap_bigclam_bridge.cpp
+
+  tests:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: gcc:15.1-bookworm
+    env:
+      VCPKG_ROOT: /opt/vcpkg
+      VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      OMP_NUM_THREADS: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "deb http://deb.debian.org/debian bookworm-backports main" \
+            > /etc/apt/sources.list.d/bookworm-backports.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            cmake/bookworm-backports \
+            curl \
+            git \
+            ninja-build \
+            pkg-config \
+            tar \
+            unzip \
+            zip \
+            python3 \
+            bison \
+            flex
+
+      - name: Set up vcpkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: backend/build/vcpkg_installed
+          key: ${{ runner.os }}-gcc-15-vcpkg-${{ hashFiles('backend/vcpkg.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gcc-15-vcpkg-
+
+      - name: Configure tests
+        run: >-
+          cmake -S backend -B backend/build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=gcc
+          -DCMAKE_CXX_COMPILER=g++
+          -DBUILD_TESTING=ON
+          -DVCPKG_INSTALLED_DIR=${{ github.workspace }}/backend/build/vcpkg_installed
+
+      - name: Build tests
+        run: cmake --build backend/build --parallel 2
+
+      - name: Run tests
+        run: >-
+          ctest --test-dir backend/build
+          --output-on-failure --no-tests=error --timeout 120
+          --output-junit "${{ github.workspace }}/backend/build/test-results.xml"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: |
+            backend/build/test-results.xml
+            backend/build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

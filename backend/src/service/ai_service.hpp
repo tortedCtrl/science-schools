@@ -12,7 +12,7 @@ class AIService {
  public:
   explicit AIService(const Config& config) : config_{config} {}
 
-  Result<std::string> GenerateSummary(std::string_view graph_json) const;
+  [[nodiscard]] Result<std::string> GenerateSummary(std::string_view graph_json) const;
 
  private:
   const Config& config_;

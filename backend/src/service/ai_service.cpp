@@ -71,15 +71,15 @@ Result<std::string> AIService::GenerateSummary(
                      "graph JSON must be a JSON object");
   }
 
-  static const CURLcode curl_init_result =
-      curl_global_init(CURL_GLOBAL_DEFAULT);
+  static const CURLcode kCurlInitResult =
+    curl_global_init(CURL_GLOBAL_DEFAULT);
 
-  if (curl_init_result != CURLE_OK) {
+  if (kCurlInitResult != CURLE_OK) {
     return MakeError(Errc::kInternal,
-                     "failed to initialize libcurl");
+                    "failed to initialize libcurl");
   }
 
-  CurlHandle curl{curl_easy_init()};
+  const CurlHandle curl{curl_easy_init()};
   if (!curl) {
     return MakeError(Errc::kInternal,
                      "failed to create CURL handle");
@@ -151,7 +151,7 @@ Result<std::string> AIService::GenerateSummary(
                      "failed to create authorization header");
   }
 
-  headers.release();
+  (void)headers.release();
   headers.reset(raw_headers);
 
   curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
@@ -169,22 +169,22 @@ Result<std::string> AIService::GenerateSummary(
   curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 60L);
   curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
 
-  char error_buffer[CURL_ERROR_SIZE]{};
-  curl_easy_setopt(curl.get(), CURLOPT_ERRORBUFFER, error_buffer);
+  std::array<char, CURL_ERROR_SIZE> error_buffer{};
+  curl_easy_setopt(curl.get(), CURLOPT_ERRORBUFFER, error_buffer.data());
 
   const CURLcode result = curl_easy_perform(curl.get());
 
   if (result != CURLE_OK) {
     const std::string message =
         error_buffer[0] != '\0'
-            ? error_buffer
+            ? error_buffer.data()
             : curl_easy_strerror(result);
 
     return MakeError(Errc::kNetwork,
                      "OpenRouter request failed: {}", message);
   }
 
-  long http_status = 0;
+  std::int64_t http_status = 0;
   curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &http_status);
 
   Json response;
@@ -225,7 +225,7 @@ Result<std::string> AIService::GenerateSummary(
           "OpenRouter returned an unsupported response format");
     }
 
-    const std::string summary = content.get<std::string>();
+    std::string summary = content.get<std::string>();
 
     if (summary.empty()) {
       return MakeError(Errc::kParse,

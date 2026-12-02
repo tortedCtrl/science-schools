@@ -21,6 +21,7 @@ target_sources(
     service/ingest_service.cpp
     service/query_service.cpp
     graph_engine/bigclam_wrapper.cpp
+    service/ai_service.cpp
 )
 
 target_include_directories(

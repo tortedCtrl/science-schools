@@ -37,6 +37,9 @@ services:
       FRONTEND_PORT: ${FRONTEND_PORT}
       CONFIG_PATH: /etc/science-schools/config.json
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-nvidia/nemotron-3.5-super-vl:free}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       
     ports:
       - "${BACKEND_PORT}:${BACKEND_PORT}"

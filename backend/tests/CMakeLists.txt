@@ -7,6 +7,14 @@ target_link_libraries(query_service_tests PRIVATE
 include("${catch2_SOURCE_DIR}/extras/Catch.cmake")
 catch_discover_tests(query_service_tests)
 
+add_executable(openalex_parser_tests openalex_parser_tests.cpp)
+target_link_libraries(openalex_parser_tests PRIVATE
+    backend_core
+    Catch2::Catch2WithMain
+    nlohmann_json::nlohmann_json
+)
+catch_discover_tests(openalex_parser_tests TEST_PREFIX "parser: ")
+
 add_executable(ingest_service_tests ingest_service_tests.cpp)
 target_link_libraries(ingest_service_tests PRIVATE
     backend_core

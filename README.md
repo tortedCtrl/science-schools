@@ -66,6 +66,37 @@ frontend (из директории frontend):
     npm install
     npm run dev
 
+## Backend tests
+
+Из корня репозитория настройте и соберите тесты:
+
+```bash
+cmake -S backend -B backend/build -DBUILD_TESTING=ON
+cmake --build backend/build -j4
+```
+
+Запустить только unit-тесты (PostgreSQL не нужен):
+
+```bash
+ctest --test-dir backend/build -L '^unit$' --output-on-failure
+```
+
+Интеграционные тесты репозиториев требуют отдельной тестовой PostgreSQL и
+переменной окружения `SCIENCE_TEST_DATABASE`. В ней передаётся строка
+подключения SOCI/libpq. Например, если PostgreSQL доступен на локальном порту
+5433:
+
+```bash
+export SCIENCE_TEST_DATABASE="host=127.0.0.1 port=5433 dbname=science_schools_test user=science_test password=change_me"
+ctest --test-dir backend/build -L '^integration$' --output-on-failure
+```
+
+Замените адрес, порт, имя базы, пользователя и пароль на параметры вашей
+тестовой БД. Пользователь БД должен иметь право создавать схемы. Каждый тест
+создаёт отдельную временную схему и удаляет её после завершения. Если
+`SCIENCE_TEST_DATABASE` не задана, PostgreSQL-тесты пропускаются. В CI эта
+переменная задаётся в workflow автоматически.
+
 ## REST API
 
 `GET /graph?algorithm=leiden|bigclam` возвращает граф: авторов, рёбра и

@@ -118,15 +118,40 @@ jobs:
             backend/src/graph_engine/snap_bigclam_bridge.cpp
 
   tests:
-    name: Backend tests
+    name: Backend ${{ matrix.suite }} tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: unit
+            build_unit: "ON"
+            build_integration: "OFF"
+            postgres_image: ""
+          - suite: integration
+            build_unit: "OFF"
+            build_integration: "ON"
+            postgres_image: postgres:16-bookworm
     container:
       image: gcc:15.1-bookworm
+    services:
+      postgres:
+        image: ${{ matrix.postgres_image }}
+        env:
+          POSTGRES_DB: science_schools_test
+          POSTGRES_USER: science_test
+          POSTGRES_PASSWORD: test_password
+        options: >-
+          --health-cmd "pg_isready -U science_test -d science_schools_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       VCPKG_ROOT: /opt/vcpkg
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
       OMP_NUM_THREADS: "1"
+      SCIENCE_TEST_DATABASE: ${{ matrix.suite == 'integration' && 'host=postgres port=5432 dbname=science_schools_test user=science_test password=test_password connect_timeout=10' || '' }}
 
     steps:
       - name: Check out repository
@@ -175,6 +200,8 @@ jobs:
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
           -DBUILD_TESTING=ON
+          -DBUILD_UNIT_TESTS=${{ matrix.build_unit }}
+          -DBUILD_INTEGRATION_TESTS=${{ matrix.build_integration }}
           -DVCPKG_INSTALLED_DIR=${{ github.workspace }}/backend/build/vcpkg_installed
 
       - name: Build tests
@@ -183,6 +210,7 @@ jobs:
       - name: Run tests
         run: >-
           ctest --test-dir backend/build
+          -L "^${{ matrix.suite }}$"
           --output-on-failure --no-tests=error --timeout 120
           --output-junit "${{ github.workspace }}/backend/build/test-results.xml"
 
@@ -190,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-test-results
+          name: backend-${{ matrix.suite }}-test-results
           path: |
             backend/build/test-results.xml
             backend/build/Testing/Temporary/LastTest.log

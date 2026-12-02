@@ -11,15 +11,15 @@ class ScopedTimer {
 public:
     explicit ScopedTimer(std::string name, bool enabled)
         : name_{std::move(name)},
-          start_{std::chrono::high_resolution_clock::now()},
+          start_{std::chrono::steady_clock::now()},
           enabled_{enabled} {}
 
     ~ScopedTimer() {
         if (!enabled_) {
             return;
         }
-        auto end = std::chrono::high_resolution_clock::now();
-        double seconds = std::chrono::duration<double>(end - start_).count();
+        auto end = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(end - start_).count();
         spdlog::info("[TIMER] {}: {:.3f} s", name_, seconds);
     }
 
@@ -30,7 +30,7 @@ public:
 
 private:
     std::string name_;
-    std::chrono::high_resolution_clock::time_point start_;
+    std::chrono::steady_clock::time_point start_;
     bool enabled_;
 };
 

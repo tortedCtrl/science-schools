@@ -5,7 +5,7 @@ GVE-Leiden и SNAP BigCLAM.
 
 ## Требования к окружению (WSL: Ubuntu)
 
-Для локальной сборки необходимы компилятор C++20 и OpenMP, CMake, vcpkg, а также инструменты Git, Ninja, zip/unzip, tar, curl и pkg-config.
+Для локальной сборки необходимы компилятор C++26 (в CI используется GCC 15) и OpenMP, CMake, vcpkg, а также инструменты Git, Ninja, zip/unzip, tar, curl и pkg-config.
 
 ```bash
 sudo apt update
@@ -38,13 +38,33 @@ VCPKG_ROOT=/home/ВАШ_ПОЛЬЗОВАТЕЛЬ_WSL/vcpkg
    make run
    ```
    *Команда выполнит инкрементальную пересборку и запустит backend. При
-   `download_authors: true` он загрузит данные OpenAlex и запустит Leiden и
-   BigCLAM; при `false` повторно рассчитает сообщества по уже сохранённым данным.*
+   `ingestion.source: api` он загрузит данные OpenAlex и запустит Leiden и
+   BigCLAM; при `database` повторно рассчитает сообщества по уже сохранённым данным.*
 
 3. **Очистка артефактов сборки:**
    ```bash
    make clean
    ```
+
+## Режимы импорта
+
+Источник задаётся только полем `ingestion.source` в [backend/config.json](./backend/config.json):
+
+- `api` — прежняя загрузка российских авторов через OpenAlex API с фильтром `last_known_institutions.country_code:RU` и существующими `ingest_*` параметрами; `ingest_concurrency` также используется в snapshot-режиме;
+- `database` — пересчёт сообществ по уже сохранённому графу без обращения к OpenAlex;
+- `snapshot` — бесплатный публичный снапшот `works` из S3, без API-ключа.
+
+Для первого запуска снапшота поставьте в JSON:
+
+```json
+"ingestion": { "source": "snapshot" },
+"snapshot": { "download_percent": 0.01 },
+"pipeline": { "parallelism": 2 }
+```
+
+Остальные обязательные поля конфига оставьте. `download_percent` выбирает `ceil(F*p/100)` файлов из manifest, а не процент записей или байтов; при `100` будут выбраны все файлы `works`. `ingest_concurrency` задаёт число одновременных загрузок файлов, а `pipeline.parallelism` — общий бюджет потоков алгоритмов (минимум 2), разделяемый между Leiden и BigCLAM. Каждый `.gz` скачивается и распаковывается целиком в RAM, поэтому даже один файл может потребовать несколько гигабайт; большой процент и высокая параллельность могут завершиться по OOM (код 137). Процесс не возобновляет прерванный импорт и при следующем запуске скачивает выбранные файлы заново.
+
+После изменения конфига соберите и запустите backend через `make init` (один раз) и `make run` из `backend/`, либо из корня проекта через `docker compose up --build`. Строка подключения к PostgreSQL должна быть задана в корневом `.env`. В логах snapshot-режима смотрите события `snapshot_manifest`, `snapshot_download_started`, `snapshot_download_progress`, `snapshot_download_finished` и итог `snapshot_pipeline` со статусом `success`, `partial` или `failed`. После расчёта снапшота граф, Leiden и BigCLAM сохраняются отдельно. HTTP-сервер в этом MVP начинает слушать порт только после завершения импорта и обоих алгоритмов.
 
 ## Запуск модулей
 
@@ -86,12 +106,12 @@ frontend (из директории frontend):
 сообществ дают ненулевой вклад каждому из них. При ingest-е backend запускает
 эту агрегацию отдельно для Leiden и BigCLAM; результаты обоих алгоритмов
 хранятся отдельно. Параметры backend и алгоритмов, включая
-`bigclam_communities`, `bigclam_threads` и `download_authors`, задаются в
-[backend/config.json](./backend/config.json). При `download_authors: false`
+`bigclam_communities`, `pipeline.parallelism` и `ingestion.source`, задаются в
+[backend/config.json](./backend/config.json). При `ingestion.source: database`
 backend не обращается к OpenAlex и повторно запускает алгоритмы по графу и
 темам, уже сохранённым в PostgreSQL. Путь к файлу можно переопределить через
 `CONFIG_PATH`. Параметр `show_timer_logs` включает (`true`) или отключает
-(`false`) вывод замеров времени операций. Строка подключения и необязательные
+(`false`) вывод замеров времени операций во всех режимах. Строка подключения и необязательные
 `OPENALEX_MAILTO`/`OPENALEX_API_KEY` остаются переменными окружения.
 Для запросов с ключом добавьте `OPENALEX_API_KEY=ваш_ключ` в корневой `.env`:
 локальный запуск Makefile передаёт переменные из него, а Docker Compose —

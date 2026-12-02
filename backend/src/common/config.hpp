@@ -1,37 +1,41 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include "common/error.hpp"
 
 namespace schools {
 
+enum class IngestionSource : std::uint8_t { kApi, kDatabase, kSnapshot };
+
 // Runtime settings come from config.json; credentials and deployment-specific
 // network overrides remain in environment variables.
 struct Config {
   std::string db_connection;
-  int db_pool_size;
+  int db_pool_size{};
 
   // spdlog threshold: trace, debug, info, warning, error, critical, or off.
   std::string log_level;
-  bool show_timer_logs;
+  bool show_timer_logs{};
 
   std::string backend_host;
-  int backend_port;
+  int backend_port{};
   std::string frontend_port;
 
-  int ingest_max_authors;
-  int ingest_author_page_size;
-  int ingest_work_page_size;
-  int ingest_work_pages;
-  int ingest_work_batch_size;
-  int ingest_concurrency;
-  bool download_authors;
-  int bigclam_communities;
-  int bigclam_threads;
+  int ingest_max_authors{};
+  int ingest_author_page_size{};
+  int ingest_work_page_size{};
+  int ingest_work_pages{};
+  int ingest_work_batch_size{};
+  int ingest_concurrency{};
+  IngestionSource ingestion_source{};
+  double snapshot_download_percent{};
+  int pipeline_parallelism{};
+  int bigclam_communities{};
 
-  double openalex_rps;
-  int openalex_max_retries;
+  double openalex_rps{};
+  int openalex_max_retries{};
   std::string openalex_mailto;
   std::string openalex_api_key;
 

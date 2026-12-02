@@ -97,6 +97,20 @@ void InsertMemberships(
   }
 }
 
+std::int64_t SaveCommunityResults(
+    soci::session& sql, std::string_view algorithm,
+    std::span<const domain::Membership> memberships,
+    std::span<const domain::CommunityTopic> topics) {
+  const std::string algorithm_name(algorithm);
+  std::int64_t run_id{0};
+  sql << "INSERT INTO clustering_runs (algorithm) VALUES (:algorithm) "
+         "RETURNING id",
+      soci::use(algorithm_name), soci::into(run_id);
+  InsertMemberships(sql, memberships, run_id);
+  InsertCommunityTopics(sql, topics, run_id);
+  return run_id;
+}
+
 }  // namespace
 
 Result<std::int64_t> CommunityRepository::SaveLeidenResults(
@@ -110,12 +124,7 @@ Result<std::int64_t> CommunityRepository::SaveLeidenResults(
   soci::session& sql = **session;
   try {
     soci::transaction transaction(sql);
-    std::int64_t run_id{0};
-    sql << "INSERT INTO clustering_runs (algorithm) VALUES ('leiden') "
-           "RETURNING id",
-        soci::into(run_id);
-    InsertMemberships(sql, memberships, run_id);
-    InsertCommunityTopics(sql, topics, run_id);
+    const auto run_id = SaveCommunityResults(sql, "leiden", memberships, topics);
     transaction.commit();
     return run_id;
   } catch (const std::exception& error) {
@@ -440,12 +449,7 @@ Result<std::int64_t> CommunityRepository::SaveBigClamResults(
   soci::session& sql = **session;
   try {
     soci::transaction transaction(sql);
-    std::int64_t run_id{0};
-    sql << "INSERT INTO clustering_runs (algorithm) VALUES ('bigclam') "
-           "RETURNING id",
-        soci::into(run_id);
-    InsertMemberships(sql, memberships, run_id);
-    InsertCommunityTopics(sql, topics, run_id);
+    const auto run_id = SaveCommunityResults(sql, "bigclam", memberships, topics);
     transaction.commit();
     return run_id;
   } catch (const std::exception& error) {

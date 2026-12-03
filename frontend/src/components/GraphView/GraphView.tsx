@@ -15,8 +15,6 @@ export function GraphView({
   graphData,
   viewportSize,
   viewportRef,
-  colorMode,
-  highlightCluster,
   onNodeClick,
   onNodeRightClick,
   onBackgroundClick,
@@ -63,17 +61,7 @@ export function GraphView({
     ctx.beginPath();
     ctx.arc(posX, posY, radius, 0, 2 * Math.PI, false);
 
-    if (highlightCluster) {
-      const communityId = node.community_id;
-      ctx.fillStyle =
-      communityId == null
-      ? '#555555'
-      : `hsl(${(communityId * 137.508) % 360} 70% 55%)`;
-    } else if (colorMode === 'geo') {
-      ctx.fillStyle = node.location === 'INT' ? '#ff4d4f' : '#1890ff';
-    } else {
-      ctx.fillStyle = node.type === 'project' ? '#52c41a' : '#1890ff';
-    }
+    ctx.fillStyle = node.type === 'project' ? '#52c41a' : '#1890ff';
 
     ctx.fill();
     ctx.strokeStyle = '#ffffff';

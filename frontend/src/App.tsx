@@ -29,9 +29,7 @@ import {
 import { getLinkId, limitGraph, saveBlobFile } from './utils/graph';
 import type {
   AlgorithmMode,
-  ColorMode,
   GraphData,
-  GraphLink,
   GraphNode,
 } from './types';
 import './App.css';
@@ -61,10 +59,6 @@ export default function App() {
   const [graphStatus, setGraphStatus] = useState<
   'loading' | 'ready' | 'empty' | 'error'
   >('loading');
-
-  const [showHiddenLinks, setShowHiddenLinks] = useState(false);
-  const [colorMode, setColorMode] = useState<ColorMode>('type');
-  const [highlightCluster, setHighlightCluster] = useState(false);
 
   const [fullGraphData, setFullGraphData] = useState<GraphData>({
     nodes: [],
@@ -364,9 +358,7 @@ export default function App() {
     }
 
     const full = await reloadLeidenGraph();
-    const baseLinks = showHiddenLinks
-    ? full.links
-    : full.links.filter((link) => !link.isHidden);
+    const baseLinks = full.links.filter((link) => !link.isHidden);
 
     if (!searchName.trim()) {
       setGraphData({ nodes: full.nodes, links: baseLinks });
@@ -418,7 +410,6 @@ export default function App() {
   }, [
     algorithmMode,
     reloadLeidenGraph,
-    showHiddenLinks,
     searchName,
     searchDepth,
   ]);
@@ -608,12 +599,6 @@ export default function App() {
     ctx.arc(x, y, baseRadius, 0, 2 * Math.PI);
     if (isCommunity) {
       ctx.fillStyle = '#eb2f96';
-    } else if (highlightCluster) {
-      const cid = node.community_id;
-      ctx.fillStyle =
-      cid == null ? '#555555' : `hsl(${(cid * 137.508) % 360} 70% 55%)`;
-    } else if (colorMode === 'geo') {
-      ctx.fillStyle = node.location === 'INT' ? '#ff4d4f' : '#1890ff';
     } else {
       ctx.fillStyle = node.type === 'project' ? '#52c41a' : '#1890ff';
     }
@@ -699,8 +684,6 @@ export default function App() {
     viewportSize={viewportSize}
     viewportRef={viewportRef}
     graphRef={graphRef}
-    colorMode={colorMode}
-    highlightCluster={highlightCluster}
     minZoom={MIN_ZOOM_SCALE}
     maxZoom={MAX_ZOOM_SCALE}
     nodeCanvasObject={nodeCanvasObject}
@@ -716,18 +699,13 @@ export default function App() {
     }}
     onNodeRightClick={onNodeRightClick}
     onBackgroundClick={onBackgroundClick}
-    linkColor={
-      algorithmMode === 'bigclam'
+    linkColor={algorithmMode === 'bigclam'
       ? () => 'rgba(255,255,255,0.45)'
-      : (link: GraphLink) =>
-      link.isHidden && showHiddenLinks
-      ? '#ff4d4f'
-      : 'rgba(255,255,255,0.3)'
-    }
+      : () => 'rgba(255,255,255,0.3)'}
     linkWidth={
       algorithmMode === 'bigclam'
   ? () => 1.5
-  : (link: GraphLink) => (link.isHidden ? 2 : 1)
+  : () => 1
     }
     linkDirectionalParticles={() => 0}
     />
@@ -784,12 +762,6 @@ export default function App() {
     setSearchDepth={setSearchDepth}
     vCap={vCap}
     setVCap={setVCap}
-    showHiddenLinks={showHiddenLinks}
-    setShowHiddenLinks={setShowHiddenLinks}
-    colorMode={colorMode}
-    setColorMode={setColorMode}
-    highlightCluster={highlightCluster}
-    setHighlightCluster={setHighlightCluster}
     onApply={applyFiltersAndSearch}
     loading={loading}
     algorithmMode={algorithmMode}

@@ -5,7 +5,7 @@ import type {
   LinkObject,
   NodeObject,
 } from 'react-force-graph-2d';
-import type { ColorMode, GraphData, GraphLink, GraphNode } from '../../types';
+import type { GraphData, GraphLink, GraphNode } from '../../types';
 
 export type ForceGraphHandle = ForceGraphMethods<
   NodeObject<GraphNode>,
@@ -17,8 +17,6 @@ export interface GraphViewProps {
   viewportSize: { w: number; h: number };
   viewportRef: RefObject<HTMLDivElement>;
 
-  colorMode: ColorMode;
-  highlightCluster: boolean;
   onNodeClick: (node: GraphNode) => void;
   onNodeRightClick?: (node: GraphNode, event: MouseEvent) => void;
   onBackgroundClick?: () => void;

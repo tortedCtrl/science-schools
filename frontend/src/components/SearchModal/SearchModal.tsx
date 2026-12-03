@@ -12,12 +12,6 @@ export function SearchModal({
     setSearchDepth,
     vCap,
     setVCap,
-    showHiddenLinks,
-    setShowHiddenLinks,
-    colorMode,
-    setColorMode,
-    highlightCluster,
-    setHighlightCluster,
     onApply,
     loading,
     algorithmMode,
@@ -33,8 +27,6 @@ export function SearchModal({
     }, [open, onClose]);
 
     if (!open) return null;
-
-    const isLeiden = algorithmMode === 'leiden';
 
     return (
         <div className="modal-overlay" onMouseDown={onClose}>
@@ -96,51 +88,6 @@ export function SearchModal({
         onAuthorChoose={onTopicAuthorChoose}
         />
         </div>
-
-        {isLeiden && (
-            <div className="modal-section">
-            <h3>Отображение</h3>
-            <div className="form-group checkbox">
-            <label>
-            <input
-            type="checkbox"
-            checked={showHiddenLinks}
-            onChange={(e) => setShowHiddenLinks(e.target.checked)}
-            />
-            Подсветить скрытые связи за рубежом
-            </label>
-            </div>
-            <div className="form-group">
-            <label>Режим раскраски графа:</label>
-            <div className="radio-group">
-            <button
-            type="button"
-            className={`btn-toggle ${colorMode === 'type' ? 'active' : ''}`}
-            onClick={() => setColorMode('type')}
-            >
-            Тип (Человек/Проект)
-            </button>
-            <button
-            type="button"
-            className={`btn-toggle ${colorMode === 'geo' ? 'active' : ''}`}
-            onClick={() => setColorMode('geo')}
-            >
-            Гео-след (РФ / Зарубеж)
-            </button>
-            </div>
-            </div>
-            <div className="form-group checkbox">
-            <label>
-            <input
-            type="checkbox"
-            checked={highlightCluster}
-            onChange={(e) => setHighlightCluster(e.target.checked)}
-            />
-            Раскрасить по кластерам (community_id)
-            </label>
-            </div>
-            </div>
-        )}
 
         <div className="modal-actions">
         <button type="button" className="btn-toggle" onClick={onClose}>

@@ -1,6 +1,4 @@
 // src/components/SearchModal/SearchModal.types.ts
-import type { ColorMode } from '../../types';
-
 export interface SearchModalProps {
     open: boolean;
     onClose: () => void;
@@ -11,12 +9,6 @@ export interface SearchModalProps {
     setSearchDepth: (v: number) => void;
     vCap: number | '';
     setVCap: (v: number | '') => void;
-    showHiddenLinks: boolean;
-    setShowHiddenLinks: (v: boolean) => void;
-    colorMode: ColorMode;
-    setColorMode: (v: ColorMode) => void;
-    highlightCluster: boolean;
-    setHighlightCluster: (v: boolean) => void;
     // Действие
     onApply: () => void;
     loading: boolean;

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import * as d3 from 'd3-force';
 import {
+  fetchGraphFile,
   useCommunityTopics,
   useGraph,
   type CommunityTopic,
@@ -24,7 +25,7 @@ import {
   MAX_MULTI_OPEN_COMMUNITIES,
   TOAST_DURATION_MS,
 } from './constants';
-import { getLinkId, limitGraph, saveJsonFile } from './utils/graph';
+import { getLinkId, limitGraph, saveBlobFile } from './utils/graph';
 import type {
   AlgorithmMode,
   ColorMode,
@@ -79,8 +80,6 @@ export default function App() {
   const [memberships, setMemberships] = useState<Map<string, number[]>>(
     new Map()
   );
-
-  const lastFullJsonRef = useRef<GraphData | null>(null);
 
   const [highlightedNodeIds, setHighlightedNodeIds] = useState<Set<string>>(
     new Set()
@@ -156,7 +155,6 @@ export default function App() {
       const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
       const links = Array.isArray(data?.links) ? data.links : [];
       const full = { nodes, links };
-      lastFullJsonRef.current = full;
       setFullGraphData(full);
       setGraphData(full);
       setSelectedNode(null);
@@ -165,7 +163,6 @@ export default function App() {
     } catch (error) {
       console.error('Leiden graph API error:', error);
       const empty = { nodes: [], links: [] };
-      lastFullJsonRef.current = empty;
       setFullGraphData(empty);
       setGraphData(empty);
       setGraphStatus('error');
@@ -197,7 +194,6 @@ export default function App() {
         if (!isMounted) return;
         setMemberships(membershipMap);
         const full = { nodes, links };
-        lastFullJsonRef.current = full;
         setRawGraph(full);
         setGraphStatus(
           nodes.length === 0 || membershipMap.size === 0 ? 'empty' : 'ready'
@@ -516,10 +512,15 @@ export default function App() {
   };
 
   const downloadGraph = async () => {
-    const json = lastFullJsonRef.current ?? { nodes: [], links: [] };
-    const date = new Date().toISOString().slice(0, 10);
-    const name = `graph-${algorithmMode}-${date}.json`;
-    await saveJsonFile(json, name);
+    try {
+      const graphFile = await fetchGraphFile(algorithmMode);
+      const date = new Date().toISOString().slice(0, 10);
+      const name = `graph-${algorithmMode}-${date}.json`;
+      await saveBlobFile(graphFile, name);
+    } catch (error) {
+      console.error('Graph download API error:', error);
+      showToast('Не удалось скачать JSON графа с сервера.');
+    }
   };
 
   const zoomDoneRef = useRef(false);

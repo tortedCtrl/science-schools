@@ -116,6 +116,16 @@ export function useGraph(
     }, [algorithm]);
 }
 
+export async function fetchGraphFile(
+    algorithm: 'leiden' | 'bigclam'
+): Promise<Blob> {
+    const response = await api.get<Blob>('/graph', {
+        params: { algorithm },
+        responseType: 'blob',
+    });
+    return response.data;
+}
+
 export function useCommunityTopics(
     algorithm: 'leiden' | 'bigclam',
     communityId: number | null

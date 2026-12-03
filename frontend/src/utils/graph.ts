@@ -37,16 +37,13 @@ export function limitGraph(
 }
 
 /**
- * Скачивание JSON. Пытается открыть системный диалог сохранения
+ * Скачивание blob. Пытается открыть системный диалог сохранения
  * (File System Access API), иначе — обычная ссылка <a download>.
  */
-export async function saveJsonFile(
-  data: unknown,
+export async function saveBlobFile(
+  blob: Blob,
   suggestedName: string
 ): Promise<void> {
-  const json = JSON.stringify(data, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
-
   const saveWindow = window as Window & {
     showSaveFilePicker?: (options: {
       suggestedName: string;

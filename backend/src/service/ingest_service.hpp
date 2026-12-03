@@ -5,35 +5,35 @@
 
 #include "common/config.hpp"
 #include "common/error.hpp"
-#include "common/rate_limiter.hpp"
 #include "domain/models.hpp"
-#include "openalex/client.hpp"
-#include "repository/community_repository.hpp"
-#include "repository/ingest_repository.hpp"
+#include "openalex/snapshot_manifest.hpp"
+#include "repository/any_community_repository.hpp"
+#include "repository/any_graph_repository.hpp"
+#include "repository/any_ingest_repository.hpp"
+#include "service/any_ingest_source.hpp"
 
 namespace schools::service {
 
-// OpenAlex -> domain graph -> PostgreSQL. Network requests are parallelised
-// across independent author/work batches; the final write is one transaction
-// with multi-row INSERTs.
+// Coordinates data loading, graph construction, clustering and storage.
 class IngestService {
  public:
-  IngestService(const Config& config, repository::IngestRepository& repository,
-                repository::CommunityRepository& communities);
+  IngestService(const Config& config,
+                repository::AnyIngestRepository::ref repository,
+                repository::AnyCommunityRepository::ref communities,
+                repository::AnyGraphRepository::ref graph,
+                AnyIngestSource::ref source);
 
   Result<domain::IngestResult> Run();
+  Result<domain::IngestResult> RunSnapshot(
+      const openalex::SnapshotSelection& selection);
+  Result<domain::IngestResult> RunFromDatabase();
 
  private:
-  Result<std::vector<domain::Author>> LoadAuthors();
-  Result<std::vector<domain::Work>> LoadWorks(
-      std::span<const domain::Author> authors);
-
-  [[nodiscard]] openalex::ClientOptions ClientOptions() const;
-
   const Config& config_;
-  repository::IngestRepository& repository_;
-  repository::CommunityRepository& communities_;
-  RateLimiter limiter_;
+  repository::AnyIngestRepository::ref repository_;
+  repository::AnyCommunityRepository::ref communities_;
+  repository::AnyGraphRepository::ref graph_;
+  AnyIngestSource::ref source_;
 };
 
 }  // namespace schools::service

@@ -100,7 +100,11 @@ void InsertArticles(soci::session& sql,
   years.reserve(articles.size());
   for (const domain::Article& article : articles) {
     ids.push_back(article.openalex_id);
-    titles.push_back(article.title);
+    std::string title = article.title;
+    if (title.size() > 512) {
+        title.resize(512);
+    }
+    titles.push_back(std::move(title));
     years.push_back(article.year);
   }
 
@@ -213,6 +217,33 @@ void InsertArticleTopics(
   }
 }
 
+void ClearImportedGraph(soci::session& sql) {
+  sql << "DELETE FROM clustering_runs";
+  sql << "DELETE FROM author_communities";
+  sql << "DELETE FROM community_topics";
+  sql << "DELETE FROM author_to_article";
+  sql << "DELETE FROM coauthorship_edges";
+  sql << "DELETE FROM article_topics";
+  sql << "DELETE FROM author_meta_articles";
+  sql << "DELETE FROM authors";
+}
+
+Status InsertGraph(soci::session& sql,
+                   std::span<const domain::Author> authors,
+                   std::span<const domain::Edge> edges,
+                   std::span<const domain::Article> articles,
+                   std::span<const domain::AuthorArticle> links) {
+  InsertAuthors(sql, authors);
+  auto edges_inserted = InsertEdges(sql, edges);
+  if (!edges_inserted) {
+    return edges_inserted;
+  }
+  InsertArticles(sql, articles);
+  InsertArticleTopics(sql, articles);
+  InsertAuthorArticles(sql, links);
+  return {};
+}
+
 }  // namespace
 
 Status IngestRepository::ClearImportData() {
@@ -224,14 +255,7 @@ Status IngestRepository::ClearImportData() {
   soci::session& sql = **session;
   try {
     soci::transaction transaction(sql);
-    sql << "DELETE FROM clustering_runs";
-    sql << "DELETE FROM author_communities";
-    sql << "DELETE FROM community_topics";
-    sql << "DELETE FROM author_to_article";
-    sql << "DELETE FROM coauthorship_edges";
-    sql << "DELETE FROM article_topics";
-    sql << "DELETE FROM author_meta_articles";
-    sql << "DELETE FROM authors";
+    ClearImportedGraph(sql);
     transaction.commit();
     return {};
   } catch (const std::exception& error) {
@@ -252,14 +276,9 @@ Status IngestRepository::SaveGraph(
   soci::session& sql = **session;
   try {
     soci::transaction transaction(sql);
-    InsertAuthors(sql, authors);
-    auto edges_inserted = InsertEdges(sql, edges);
-    if (!edges_inserted) {
-      return std::unexpected(edges_inserted.error());
+    if (auto inserted = InsertGraph(sql, authors, edges, articles, links); !inserted) {
+      return inserted;
     }
-    InsertArticles(sql, articles);
-    InsertArticleTopics(sql, articles);
-    InsertAuthorArticles(sql, links);
     transaction.commit();
     return {};
   } catch (const std::exception& error) {

@@ -19,6 +19,7 @@ import { InfoPanel } from './components/InfoPanel/InfoPanel';
 import { GraphView } from './components/GraphView/GraphView';
 import type { ForceGraphHandle } from './components/GraphView/GraphView.types';
 import { SearchModal } from './components/SearchModal/SearchModal';
+import { useHierarchicalGraph } from './hooks/useHierarchicalGraph';
 import {
   DOUBLE_CLICK_MS,
   MAX_DISPLAYED_NODES,
@@ -45,6 +46,9 @@ const INITIAL_ZOOM_SCALE = 1.2;
 const AUTHOR_RADIUS = 6;
 const COMMUNITY_RADIUS = AUTHOR_RADIUS * 1.5; // 9
 const EMPTY_MEMBERSHIPS: ReadonlyMap<string, number[]> = new Map();
+const COLLAPSED_COMMUNITIES: ReadonlySet<number> = new Set();
+const EMPTY_POSITION_CACHE: ReadonlyMap<string, { x: number; y: number }> =
+  new Map();
 
 type Toast = { id: string; text: string } | null;
 
@@ -107,6 +111,13 @@ export default function App() {
   typeof selectedNode?.community_id === 'number'
   ? selectedNode.community_id
   : null;
+
+  const hierarchicalGraph = useHierarchicalGraph(
+    rawGraph,
+    memberships,
+    COLLAPSED_COMMUNITIES,
+    EMPTY_POSITION_CACHE
+  );
 
   const fetchCommunityTopics = useCommunityTopics(
     algorithmMode,
@@ -190,15 +201,13 @@ export default function App() {
       setSelectedNode(null);
       setMainSearchNodeId(null);
       setHighlightedNodeIds(new Set());
-      setDrilldownCommunityIds(null);
 
       try {
         if (algorithmMode === 'leiden') {
           await reloadLeidenGraph();
           return;
         }
-        // Бэкенд в bigclam отдаёт nodes = только сообщества,
-        // авторов (если есть) — отдельным полем, которое пока не используем.
+        // BigCLAM возвращает авторов и memberships, которые хук группирует.
         const { memberships: membershipMap, nodes, links } =
         await fetchBigClamData();
         if (!isMounted) return;
@@ -229,7 +238,7 @@ export default function App() {
     if (topicNeighborhood !== null) {
       source = topicNeighborhood;
     } else if (algorithmMode === 'bigclam') {
-      // Бэкенд уже отдаёт только сообщества — фильтровать нечего.
+      // Для сводки и экспорта сохраняем исходные данные об авторах.
       source = rawGraph;
     } else if (drilldownCommunityIds && drilldownCommunityIds.length > 0) {
       const wanted = new Set<string>();
@@ -262,24 +271,53 @@ export default function App() {
     vCap,
   ]);
 
+  const displayLimited = useMemo(() => {
+    if (algorithmMode !== 'bigclam') return limited;
+    const cap = vCap === '' ? MAX_DISPLAYED_NODES : vCap;
+    return limitGraph(
+      hierarchicalGraph,
+      Math.min(cap, MAX_DISPLAYED_NODES)
+    );
+  }, [algorithmMode, hierarchicalGraph, limited, vCap]);
+
   useEffect(() => {
-    if (!limited.truncated) return;
+    if (!limited.truncated && !displayLimited.truncated) return;
     const timer = window.setTimeout(() => {
-      showToast(
-        `Граф слишком большой: показано ${limited.data.nodes.length} из ${limited.total} вершин.`
-      );
+      const notices: string[] = [];
+      if (limited.truncated) {
+        notices.push(
+          algorithmMode === 'bigclam'
+            ? `Для сводки и экспорта использовано ${limited.data.nodes.length} из ${limited.total} авторов.`
+            : `Граф слишком большой: показано ${limited.data.nodes.length} из ${limited.total} вершин.`
+        );
+      }
+      if (displayLimited.truncated) {
+        notices.push(
+          `На графе показано ${displayLimited.data.nodes.length} из ${displayLimited.total} узлов.`
+        );
+      }
+      showToast(notices.join(' '));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [limited.truncated, limited.total, limited.data.nodes.length, showToast]);
+  }, [
+    algorithmMode,
+    displayLimited.data.nodes.length,
+    displayLimited.total,
+    displayLimited.truncated,
+    limited.data.nodes.length,
+    limited.total,
+    limited.truncated,
+    showToast,
+  ]);
 
   // --- Физика ---
   useEffect(() => {
     const graph = graphRef.current;
     if (!graph) return;
-    if (limited.data.nodes.length === 0) return;
+    if (displayLimited.data.nodes.length === 0) return;
 
     const isBigclam = algorithmMode === 'bigclam';
-    const nodeCount = limited.data.nodes.length;
+    const nodeCount = displayLimited.data.nodes.length;
 
     const chargeStrength = isBigclam
     ? -Math.max(250, Math.min(900, nodeCount * 60))
@@ -312,7 +350,11 @@ export default function App() {
     graph.d3Force('center')?.strength(isBigclam ? 0.06 : 0.03);
 
     graph.d3ReheatSimulation?.();
-  }, [algorithmMode, limited.data.nodes.length, limited.data.links.length]);
+  }, [
+    algorithmMode,
+    displayLimited.data.nodes.length,
+    displayLimited.data.links.length,
+  ]);
 
   const [communityTopicsResult, setCommunityTopicsResult] = useState<{
     requestKey: string;
@@ -714,7 +756,7 @@ export default function App() {
     key={`graph-${algorithmMode}-${
       drilldownCommunityIds?.join(',') ?? 'none'
     }`}
-    graphData={limited.data}
+    graphData={displayLimited.data}
     viewportSize={viewportSize}
     viewportRef={viewportRef}
     graphRef={graphRef}
@@ -774,7 +816,7 @@ export default function App() {
     onOpenFilters={() => setFiltersOnlyModalOpen(true)}
     onDownloadGraph={downloadGraph}
     downloadDisabled={
-      limited.data.nodes.length === 0
+      displayLimited.data.nodes.length === 0
     }
     backToCommunitiesVisible={Boolean(
       drilldownCommunityIds && drilldownCommunityIds.length > 0

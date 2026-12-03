@@ -1,40 +1,22 @@
 // src/hooks/useHierarchicalGraph.ts
 import { useMemo } from 'react';
-import type { GraphData, GraphNode } from '../types';
+import type { GraphData, GraphLink, GraphNode } from '../types';
 import { getLinkId } from '../utils/graph';
 
-export interface HierarchicalGraphNode {
-  id: string;
-  name?: string;
-  val?: number;
+export interface HierarchicalGraphNode extends GraphNode {
   type: 'person' | 'community';
-  location?: string;
-  info?: string;
-  isCommunity?: boolean;
   isAnchor?: boolean;
-  memberCount?: number;
-  parentCommunityId?: number;
-  originalNodeId?: string;
-  x?: number;
-  y?: number;
   // Фиксация узла (d3-force игнорирует интегратор, но связи действуют).
-  fx?: number | null;
-  fy?: number | null;
 }
 
-export interface HierarchicalGraphLink {
-  source: string | HierarchicalGraphNode;
-  target: string | HierarchicalGraphNode;
-  isHidden?: boolean;
-  isInvisible?: boolean;
-}
+export type HierarchicalGraphLink = GraphLink;
 
 export type PositionCache = ReadonlyMap<string, { x: number; y: number }>;
 
 export function useHierarchicalGraph(
   rawGraph: GraphData,
   memberships: Map<string, number[]>,
-  expandedCommunities: Set<number>,
+  expandedCommunities: ReadonlySet<number>,
   positionCache: PositionCache
 ) {
   return useMemo(() => {
@@ -72,6 +54,7 @@ export function useHierarchicalGraph(
         displayNodes.push({
           id: anchorId,
           name: `С#${cid}`,
+          community_id: cid,
           isCommunity: true,
           isAnchor: true,
           type: 'community',
@@ -110,6 +93,7 @@ export function useHierarchicalGraph(
         displayNodes.push({
           id: anchorId,
           name: `Сообщество #${cid}`,
+          community_id: cid,
           isCommunity: true,
           isAnchor: false,
           type: 'community',

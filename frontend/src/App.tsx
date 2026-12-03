@@ -13,7 +13,7 @@ import {
   useGraph,
   type CommunityTopic,
 } from './hooks/backend';
-import { ChatPanel } from './components/ChatPanel/ChatPanel';
+import { SummaryPanel } from './components/SummaryPanel';
 import { InfoPanel } from './components/InfoPanel/InfoPanel';
 import { GraphView } from './components/GraphView/GraphView';
 import { SearchModal } from './components/SearchModal/SearchModal';
@@ -25,12 +25,6 @@ import {
 } from './constants';
 import { getLinkId, limitGraph, saveJsonFile } from './utils/graph';
 import type { AlgorithmMode, ColorMode, GraphData, GraphNode } from './types';
-import {
-  USE_MOCK_GRAPH,
-  fetchMockLeiden,
-  fetchMockBigClam,
-  fetchMockCommunityTopics,
-} from './mocks/graphMock';
 import './App.css';
 
 const MIN_ZOOM_SCALE = 0.35;
@@ -46,11 +40,8 @@ const isCommunityNode = (n: any): boolean =>
 n?.type === 'community' || String(n?.id ?? '').startsWith('community-');
 
 export default function App() {
-  const realFetchLeiden = useGraph('leiden');
-  const realFetchBigClam = useGraph('bigclam');
-
-  const fetchLeidenData = USE_MOCK_GRAPH ? fetchMockLeiden : realFetchLeiden;
-  const fetchBigClamData = USE_MOCK_GRAPH ? fetchMockBigClam : realFetchBigClam;
+  const fetchLeidenData = useGraph('leiden');
+  const fetchBigClamData = useGraph('bigclam');
 
   const [algorithmMode, setAlgorithmMode] = useState<AlgorithmMode>('bigclam');
 
@@ -106,13 +97,10 @@ export default function App() {
   ? selectedNode.community_id
   : null;
 
-  const realFetchCommunityTopics = useCommunityTopics(
+  const fetchCommunityTopics = useCommunityTopics(
     algorithmMode,
     selectedCommunityId
   );
-  const fetchCommunityTopics = USE_MOCK_GRAPH
-  ? () => fetchMockCommunityTopics(algorithmMode, selectedCommunityId)
-  : realFetchCommunityTopics;
 
   const viewportRef = useRef<HTMLDivElement>(null!);
   const graphRef = useRef<any>(null);
@@ -593,7 +581,12 @@ export default function App() {
 
   return (
     <div className="app-container">
-    <ChatPanel open={leftOpen} onToggle={() => setLeftOpen((v) => !v)} />
+    <SummaryPanel
+      key={algorithmMode}
+      open={leftOpen}
+      onToggle={() => setLeftOpen((v) => !v)}
+      algorithm={algorithmMode}
+    />
 
     <div className="graph-stage">
     <div className="mode-switch">

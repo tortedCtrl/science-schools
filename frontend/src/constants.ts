@@ -7,9 +7,6 @@ export const MAX_DISPLAYED_NODES = 128;
 // Двойной клик: окно между кликами.
 export const DOUBLE_CLICK_MS = 250;
 
-// Задержка ответа чат-заглушки.
-export const CHAT_REPLY_DELAY_MS = 400;
-
 // Сколько висит всплывающее уведомление.
 export const TOAST_DURATION_MS = 3000;
 

@@ -10,6 +10,10 @@ export type CommunityTopic = {
     article_count: number;
 };
 
+export type SummaryResponse = {
+    summary: string;
+};
+
 export type ApiGraphNode = {
     id: string;
     name: string;
@@ -125,7 +129,6 @@ export function useCommunityTopics(
     }, [algorithm, communityId]);
 }
 
-
 export async function fetchNeighborhood(
     algorithm: 'leiden' | 'bigclam',
     authorId: number,
@@ -214,4 +217,20 @@ export async function searchAuthors(
     }
 
     return response.data;
+}
+
+export function useGenerateSummary(
+    algorithm: 'leiden' | 'bigclam'
+): () => Promise<string> {
+    return useCallback(async () => {
+        const response = await api.post<SummaryResponse>(
+            '/ai/summary',
+            undefined,
+            { params: { algorithm } }
+        );
+        if (typeof response.data?.summary !== 'string' || !response.data.summary.trim()) {
+            throw new Error('Backend returned an empty summary.');
+        }
+        return response.data.summary;
+    }, [algorithm]);
 }

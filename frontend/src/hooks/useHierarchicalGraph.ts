@@ -1,13 +1,14 @@
 // src/hooks/useHierarchicalGraph.ts
 import { useMemo } from 'react';
-import type { MutableRefObject } from 'react';
+import type { GraphData, GraphNode } from '../types';
+import { getLinkId } from '../utils/graph';
 
 export interface HierarchicalGraphNode {
   id: string;
-  name: string;
+  name?: string;
   val?: number;
   type: 'person' | 'community';
-  location?: 'RU' | 'INT';
+  location?: string;
   info?: string;
   isCommunity?: boolean;
   isAnchor?: boolean;
@@ -22,29 +23,27 @@ export interface HierarchicalGraphNode {
 }
 
 export interface HierarchicalGraphLink {
-  source: string | any;
-  target: string | any;
+  source: string | HierarchicalGraphNode;
+  target: string | HierarchicalGraphNode;
   isHidden?: boolean;
   isInvisible?: boolean;
 }
 
-export type PositionCache = MutableRefObject<
-Map<string, { x: number; y: number }>
->;
+export type PositionCache = ReadonlyMap<string, { x: number; y: number }>;
 
 export function useHierarchicalGraph(
-  rawGraph: { nodes: any[]; links: any[] },
+  rawGraph: GraphData,
   memberships: Map<string, number[]>,
   expandedCommunities: Set<number>,
-  positionCacheRef: PositionCache
+  positionCache: PositionCache
 ) {
   return useMemo(() => {
     const displayNodes: HierarchicalGraphNode[] = [];
     const displayLinks: HierarchicalGraphLink[] = [];
 
     // 1. Группируем авторов по сообществам
-    const authorsByCommunity = new Map<number, any[]>();
-    const unassignedNodes: any[] = [];
+    const authorsByCommunity = new Map<number, GraphNode[]>();
+    const unassignedNodes: GraphNode[] = [];
 
     rawGraph.nodes.forEach((node) => {
       const communityIds = memberships.get(node.id) ?? [];
@@ -69,7 +68,7 @@ export function useHierarchicalGraph(
         // Позиция берётся из кэша (там уже есть позиция свёрнутого
         // community-cid — id совпадает). Если кэша нет — fx/fy не задаём,
         // и onRenderFramePost в App зафиксирует его на первом кадре.
-        const anchorPos = positionCacheRef.current.get(anchorId);
+        const anchorPos = positionCache.get(anchorId);
         displayNodes.push({
           id: anchorId,
           name: `С#${cid}`,
@@ -89,6 +88,8 @@ export function useHierarchicalGraph(
           displayNodes.push({
             ...author,
             id: `${author.id}__community_${cid}`,
+            name: author.name ?? author.id,
+            type: author.type === 'community' ? 'community' : 'person',
             originalNodeId: author.id,
             parentCommunityId: cid,
             ...(anchorPos ? { x: anchorPos.x, y: anchorPos.y } : {}),
@@ -120,7 +121,11 @@ export function useHierarchicalGraph(
     });
 
     unassignedNodes.forEach((node) => {
-      displayNodes.push({ ...node });
+      displayNodes.push({
+        ...node,
+        name: node.name ?? node.id,
+        type: node.type === 'community' ? 'community' : 'person',
+      });
     });
 
     const visibleNodeIds = new Set(displayNodes.map((n) => n.id));
@@ -129,8 +134,8 @@ export function useHierarchicalGraph(
     const rawLinks = rawGraph.links || [];
 
     rawLinks.forEach((link) => {
-      const s = typeof link.source === 'object' ? link.source.id : link.source;
-      const t = typeof link.target === 'object' ? link.target.id : link.target;
+      const s = getLinkId(link.source);
+      const t = getLinkId(link.target);
       if (s === t) return;
 
       const sourceCommunities = memberships.get(s) ?? [];
@@ -225,8 +230,8 @@ export function useHierarchicalGraph(
       new Map(
         displayLinks.map((l) => {
           if (l.isInvisible) return [`invis-${l.source}-${l.target}`, l];
-          const s = typeof l.source === 'object' ? l.source.id : l.source;
-          const t = typeof l.target === 'object' ? l.target.id : l.target;
+          const s = getLinkId(l.source);
+          const t = getLinkId(l.target);
           const key = s < t ? `${s}-${t}` : `${t}-${s}`;
           return [key, l];
         })
@@ -234,9 +239,8 @@ export function useHierarchicalGraph(
     );
 
     // Применяем кэш позиций к узлам (страховка).
-    const cache = positionCacheRef.current;
     const nodesWithPositions = displayNodes.map((n) => {
-      const cached = cache.get(n.id);
+      const cached = positionCache.get(n.id);
       if (cached) {
         return {
           ...n,
@@ -248,5 +252,5 @@ export function useHierarchicalGraph(
     });
 
     return { nodes: nodesWithPositions, links: uniqueLinks };
-  }, [rawGraph, memberships, expandedCommunities, positionCacheRef]);
+  }, [rawGraph, memberships, expandedCommunities, positionCache]);
 }

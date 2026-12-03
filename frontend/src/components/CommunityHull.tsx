@@ -1,21 +1,27 @@
 // src/components/CommunityHull.tsx
+import type { HierarchicalGraphNode } from '../hooks/useHierarchicalGraph';
+
 interface CommunityHullProps {
   ctx: CanvasRenderingContext2D;
-  nodes: any[];
+  nodes: HierarchicalGraphNode[];
   expandedCommunities: Set<number>;
   getRadius: (memberCount: number) => number;
 }
 
+type PositionedNode = HierarchicalGraphNode & { x: number; y: number };
+
+function isPositionedNode(node: HierarchicalGraphNode): node is PositionedNode {
+  return Number.isFinite(node.x) && Number.isFinite(node.y);
+}
+
 export function getCommunityHullBounds(
-  nodes: any[],
+  nodes: HierarchicalGraphNode[],
   communityId: number,
   fallbackRadius: (memberCount: number) => number
 ) {
   const members = nodes.filter(
-    (node) =>
-      node.parentCommunityId === communityId &&
-      Number.isFinite(node.x) &&
-      Number.isFinite(node.y)
+    (node): node is PositionedNode =>
+      node.parentCommunityId === communityId && isPositionedNode(node)
   );
   const anchor = nodes.find(
     (node) => node.id === `community-${communityId}`
@@ -30,14 +36,14 @@ export function getCommunityHullBounds(
   }
 
   const cx =
-    members.reduce((sum, member) => sum + (member.x as number), 0) /
+    members.reduce((sum, member) => sum + member.x, 0) /
     members.length;
   const cy =
-    members.reduce((sum, member) => sum + (member.y as number), 0) /
+    members.reduce((sum, member) => sum + member.y, 0) /
     members.length;
   const farthestMemberDistance = members.reduce((maximum, member) => {
-    const dx = (member.x as number) - cx;
-    const dy = (member.y as number) - cy;
+    const dx = member.x - cx;
+    const dy = member.y - cy;
     return Math.max(maximum, Math.sqrt(dx * dx + dy * dy));
   }, 0);
 
@@ -83,6 +89,6 @@ export function drawCommunityHulls({ ctx, nodes, expandedCommunities, getRadius 
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(anchor.name, cx, cy - radius - 10);
+    ctx.fillText(anchor.name ?? '', cx, cy - radius - 10);
   });
 }

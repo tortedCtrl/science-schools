@@ -1,6 +1,7 @@
 #include "service/query_service.hpp"
 #include "graph_engine/neighborhood_bfs.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -235,7 +236,7 @@ Result<std::string> QueryService::ListAuthorsByTopicJson(
       year_from < 0 || year_from > 2100 ||
       year_to < 0 || year_to > 2100 ||
       (year_from != 0 && year_to != 0 && year_from > year_to) ||
-      !(min_score >= 0.0 && min_score <= 1.0) ||
+      !std::isfinite(min_score) || min_score < 0.0 || min_score > 1.0 ||
       min_collaborators < 0 || min_collaborators > 1000000 ||
       (sort != "articles" && sort != "name" && sort != "recent")) {
     return MakeError(Errc::kInvalidArgument,

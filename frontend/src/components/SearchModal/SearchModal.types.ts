@@ -22,4 +22,5 @@ export interface SearchModalProps {
     loading: boolean;
     // Режим, для которого актуальны настройки
     algorithmMode: 'leiden' | 'bigclam';
+    onTopicAuthorChoose: (authorId: number) => void;
 }

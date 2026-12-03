@@ -1,6 +1,7 @@
 // src/components/SearchModal/SearchModal.tsx
 import { useEffect } from 'react';
 import type { SearchModalProps } from './SearchModal.types';
+import { TopicExplorer } from '../TopicExplorer/TopicExplorer';
 
 export function SearchModal({
     open,
@@ -20,6 +21,7 @@ export function SearchModal({
     onApply,
     loading,
     algorithmMode,
+    onTopicAuthorChoose,
 }: SearchModalProps) {
     useEffect(() => {
         if (!open) return;
@@ -57,8 +59,8 @@ export function SearchModal({
         <label>Глубина поиска (слои): {searchDepth}</label>
         <input
         type="range"
-        min={1}
-        max={5}
+        min={0}
+        max={3}
         value={searchDepth}
         onChange={(e) => setSearchDepth(Number(e.target.value))}
         />
@@ -89,9 +91,10 @@ export function SearchModal({
 
         <div className="modal-section">
         <h3>Дополнительные фильтры</h3>
-        <p className="placeholder-text">
-        Здесь появятся дополнительные фильтры (в разработке).
-        </p>
+        <TopicExplorer
+        algorithm={algorithmMode}
+        onAuthorChoose={onTopicAuthorChoose}
+        />
         </div>
 
         {isLeiden && (

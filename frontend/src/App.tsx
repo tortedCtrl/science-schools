@@ -10,6 +10,7 @@ import {
 import * as d3 from 'd3-force';
 import {
   fetchGraphFile,
+  fetchNeighborhood,
   useCommunityTopics,
   useGraph,
   type CommunityTopic,
@@ -69,6 +70,9 @@ export default function App() {
     nodes: [],
     links: [],
   });
+  const [topicNeighborhood, setTopicNeighborhood] = useState<GraphData | null>(
+    null
+  );
   const [graphData, setGraphData] = useState<GraphData>({
     nodes: [],
     links: [],
@@ -177,9 +181,10 @@ export default function App() {
     async function loadMode() {
       setLoading(true);
       setGraphStatus('loading');
+      setTopicNeighborhood(null);
       setSelectedNode(null);
-      setHighlightedNodeIds(new Set());
       setMainSearchNodeId(null);
+      setHighlightedNodeIds(new Set());
       setDrilldownCommunityIds(null);
 
       try {
@@ -216,7 +221,9 @@ export default function App() {
   // --- Итоговые данные для отображения (с лимитом), мемоизированы ---
   const limited = useMemo(() => {
     let source: GraphData;
-    if (algorithmMode === 'bigclam') {
+    if (topicNeighborhood !== null) {
+      source = topicNeighborhood;
+    } else if (algorithmMode === 'bigclam') {
       // Бэкенд уже отдаёт только сообщества — фильтровать нечего.
       source = rawGraph;
     } else if (drilldownCommunityIds && drilldownCommunityIds.length > 0) {
@@ -241,6 +248,7 @@ export default function App() {
     return limitGraph(source, Math.min(cap, MAX_DISPLAYED_NODES));
   }, [
     algorithmMode,
+    topicNeighborhood,
     rawGraph,
     drilldownCommunityIds,
     memberships,
@@ -349,6 +357,7 @@ export default function App() {
   const applyFiltersAndSearch = useCallback(async () => {
     setSearchModalOpen(false);
     setFiltersOnlyModalOpen(false);
+    setTopicNeighborhood(null);
 
     if (algorithmMode === 'bigclam') {
       return;
@@ -414,9 +423,50 @@ export default function App() {
     searchDepth,
   ]);
 
+  const handleTopicAuthorChoose = async (authorId: number) => {
+    const cap = vCap === '' ? MAX_DISPLAYED_NODES : vCap;
+    if (!Number.isInteger(cap) || cap < 1 || cap > 1000) {
+      showToast('Лимит вершин должен быть от 1 до 1000.');
+      return;
+    }
+
+    setSearchModalOpen(false);
+    setFiltersOnlyModalOpen(false);
+    setLoading(true);
+    setGraphStatus('loading');
+    setTopicNeighborhood(null);
+    setSelectedNode(null);
+    setMainSearchNodeId(null);
+    setHighlightedNodeIds(new Set());
+    try {
+      const result = await fetchNeighborhood(
+        algorithmMode,
+        authorId,
+        searchDepth,
+        cap
+      );
+      const neighborhood = { nodes: result.nodes, links: result.links };
+      setTopicNeighborhood(neighborhood);
+      setSelectedNode(
+        result.nodes.find((node) => String(node.id) === String(authorId)) ?? null
+      );
+      setMainSearchNodeId(String(authorId));
+      setHighlightedNodeIds(new Set([String(authorId)]));
+      setGraphStatus(result.nodes.length > 0 ? 'ready' : 'empty');
+      setRightOpen(true);
+    } catch (error) {
+      console.error('Topic author neighborhood API error:', error);
+      setGraphStatus('error');
+      showToast('Не удалось показать окружение автора.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const switchAlgorithmMode = (mode: AlgorithmMode) => {
     if (mode === algorithmMode) return;
     setAlgorithmMode(mode);
+    setTopicNeighborhood(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
@@ -476,6 +526,7 @@ export default function App() {
 
     setDrilldownCommunityIds(ids);
     setAlgorithmMode('leiden');
+    setTopicNeighborhood(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
@@ -506,6 +557,7 @@ export default function App() {
   const backToCommunities = () => {
     setDrilldownCommunityIds(null);
     setAlgorithmMode('bigclam');
+    setTopicNeighborhood(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
@@ -741,6 +793,7 @@ export default function App() {
     onApply={applyFiltersAndSearch}
     loading={loading}
     algorithmMode={algorithmMode}
+    onTopicAuthorChoose={handleTopicAuthorChoose}
     />
 
     {toast && (

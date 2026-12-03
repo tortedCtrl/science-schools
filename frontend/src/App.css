@@ -681,6 +681,8 @@
 .search-modal {
   text-align: left;
   max-width: 520px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
 }
 
 .search-modal h2 {

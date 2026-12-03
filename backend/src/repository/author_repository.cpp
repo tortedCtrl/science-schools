@@ -177,6 +177,107 @@ AuthorRepository::SearchAuthors(std::string_view query_text) {
 }
 
 
+Result<std::vector<domain::AuthorByTopic>> AuthorRepository::ListAuthorsByTopic(
+    std::string_view topic_id, std::string_view organization,
+    std::string_view author_name, std::int32_t min_articles,
+    std::int32_t limit, std::int32_t offset, std::int32_t year_from,
+    std::int32_t year_to, double min_score, std::int32_t min_collaborators,
+    std::string_view sort) {
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+
+  // Escape SQL LIKE wildcards, then bind user input as values (not SQL).
+  const auto pattern_for = [](std::string_view text) {
+    std::string pattern = "%";
+    for (const char ch : text) {
+      if (ch == '!' || ch == '%' || ch == '_') {
+        pattern.push_back('!');
+      }
+      pattern.push_back(ch);
+    }
+    pattern.push_back('%');
+    return pattern;
+  };
+
+  const std::string topic{topic_id};
+  const std::string org_pattern = pattern_for(organization);
+  const std::string name_pattern = pattern_for(author_name);
+  const std::int32_t all_organizations = organization.empty() ? 1 : 0;
+  const std::int32_t all_names = author_name.empty() ? 1 : 0;
+  const std::int32_t all_years_from = year_from == 0 ? 1 : 0;
+  const std::int32_t all_years_to = year_to == 0 ? 1 : 0;
+  const std::int32_t all_collaborators = min_collaborators == 0 ? 1 : 0;
+
+  // This clause is chosen only from fixed, server-controlled strings.
+  std::string order_by =
+      "ORDER BY COUNT(DISTINCT ata.article_id) DESC, a.id ";
+  if (sort == "name") {
+    order_by = "ORDER BY a.name, a.id ";
+  } else if (sort == "recent") {
+    order_by = "ORDER BY MAX(art.year) DESC NULLS LAST, "
+               "COUNT(DISTINCT ata.article_id) DESC, a.id ";
+  }
+
+  try {
+    soci::session& sql = **session;
+    const std::string statement =
+        "SELECT a.id, a.openalex_id, a.name, a.institution_name, "
+        "COUNT(DISTINCT ata.article_id)::bigint, MAX(art.year) "
+        "FROM article_topics at "
+        "JOIN author_to_article ata ON ata.article_id = at.article_id "
+        "JOIN authors a ON a.id = ata.author_id "
+        "JOIN author_meta_articles art ON art.id = ata.article_id "
+        "WHERE at.topic_id = :topic_id "
+        "AND (:all_organizations = 1 OR "
+        "a.institution_name ILIKE :organization ESCAPE '!') "
+        "AND (:all_names = 1 OR a.name ILIKE :author_name ESCAPE '!') "
+        "AND (:all_years_from = 1 OR art.year >= :year_from) "
+        "AND (:all_years_to = 1 OR art.year <= :year_to) "
+        "AND at.score >= :min_score "
+        "AND (:all_collaborators = 1 OR "
+        "(SELECT COUNT(*) FROM coauthorship_edges ce "
+        "WHERE ce.source_author_id = a.id OR ce.target_author_id = a.id) "
+        ">= :min_collaborators) "
+        "GROUP BY a.id, a.openalex_id, a.name, a.institution_name "
+        "HAVING COUNT(DISTINCT ata.article_id) >= :min_articles " +
+        order_by + "LIMIT :limit OFFSET :offset";
+
+    const soci::rowset<soci::row> rows =
+        (sql.prepare << statement,
+         soci::use(topic), soci::use(all_organizations),
+         soci::use(org_pattern), soci::use(all_names),
+         soci::use(name_pattern), soci::use(all_years_from),
+         soci::use(year_from), soci::use(all_years_to),
+         soci::use(year_to), soci::use(min_score),
+         soci::use(all_collaborators), soci::use(min_collaborators), soci::use(min_articles),
+         soci::use(limit), soci::use(offset));
+
+    std::vector<domain::AuthorByTopic> authors;
+    for (const soci::row& row : rows) {
+      domain::AuthorByTopic author{
+          .author_id = row.get<std::int32_t>(0),
+          .openalex_id = row.get<std::string>(1),
+          .name = row.get<std::string>(2),
+          .institution_name = std::nullopt,
+          .article_count = row.get<std::int64_t>(4),
+          .last_year = std::nullopt};
+      if (row.get_indicator(3) != soci::i_null) {
+        author.institution_name = row.get<std::string>(3);
+      }
+      if (row.get_indicator(5) != soci::i_null) {
+        author.last_year = row.get<std::int32_t>(5);
+      }
+      authors.push_back(std::move(author));
+    }
+    return authors;
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "list authors by topic: {}",
+                     error.what());
+  }
+}
+
 Result<std::optional<domain::AuthorCard>> AuthorRepository::GetAuthorCard(
     std::int32_t author_id) {
   auto session = database_.Acquire();

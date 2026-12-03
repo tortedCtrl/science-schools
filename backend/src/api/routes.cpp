@@ -3,7 +3,9 @@
 #include <spdlog/spdlog.h>
 
 #include <charconv>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <system_error>
 #include <nlohmann/json.hpp>
@@ -116,6 +118,69 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                   httplib::Response& response) {
                  response.status = 204;
                });
+
+  server.Get("/authors/by-topic",
+             [&query](const httplib::Request& request,
+                      httplib::Response& response) {
+               if (!request.has_param("topic_id")) {
+                 SendJson(response, R"({"error":"topic_id is required"})", 400);
+                 return;
+               }
+               const auto parse_optional = [&](const char* key,
+                                               std::int32_t& result) {
+                 if (!request.has_param(key)) {
+                   return true;
+                 }
+                 const std::string text = request.get_param_value(key);
+                 const auto [ptr, error] =
+                     std::from_chars(text.data(), text.data() + text.size(),
+                                     result);
+                 return error == std::errc{} &&
+                        ptr == text.data() + text.size();
+               };
+               std::int32_t min_articles = 1;
+               std::int32_t limit = 50;
+               std::int32_t offset = 0;
+               std::int32_t year_from = 0;
+               std::int32_t year_to = 0;
+               std::int32_t min_collaborators = 0;
+               if (!parse_optional("min_articles", min_articles) ||
+                   !parse_optional("limit", limit) ||
+                   !parse_optional("offset", offset) ||
+                   !parse_optional("year_from", year_from) ||
+                   !parse_optional("year_to", year_to) ||
+                   !parse_optional("min_collaborators", min_collaborators)) {
+                 SendJson(response, R"({"error":"invalid numeric parameter"})",
+                          400);
+                 return;
+               }
+               const std::string organization =
+                   request.has_param("organization")
+                       ? request.get_param_value("organization") : "";
+               const std::string author_name =
+                   request.has_param("name")
+                       ? request.get_param_value("name") : "";
+               double min_score = 0.0;
+               if (request.has_param("min_score")) {
+                 const std::string score = request.get_param_value("min_score");
+                 char* end = nullptr;
+                 min_score = std::strtod(score.c_str(), &end);
+                 if (score.empty() || end != score.c_str() + score.size() ||
+                     !std::isfinite(min_score)) {
+                   SendJson(response, R"({"error":"invalid min_score"})", 400);
+                   return;
+                 }
+               }
+               const std::string sort = request.has_param("sort")
+                   ? request.get_param_value("sort") : "articles";
+               SendBody(response, query.ListAuthorsByTopicJson(
+                                      request.get_param_value("topic_id"),
+                                      organization, author_name,
+                                      min_articles, limit, offset,
+                                      year_from, year_to, min_score,
+                                      min_collaborators, sort));
+             });
+
   server.Options("/authors",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
@@ -137,6 +202,10 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                    response.status = 204;
                  });
   server.Options(R"(/communities/(leiden|bigclam)/(\d+)/topics)",
+                 [](const httplib::Request&, httplib::Response& response) {
+                   response.status = 204;
+                 });
+  server.Options("/authors/by-topic",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
                  });

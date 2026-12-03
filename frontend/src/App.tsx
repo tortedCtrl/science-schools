@@ -16,6 +16,7 @@ import {
 import { SummaryPanel } from './components/SummaryPanel';
 import { InfoPanel } from './components/InfoPanel/InfoPanel';
 import { GraphView } from './components/GraphView/GraphView';
+import type { ForceGraphHandle } from './components/GraphView/GraphView.types';
 import { SearchModal } from './components/SearchModal/SearchModal';
 import {
   DOUBLE_CLICK_MS,
@@ -24,7 +25,13 @@ import {
   TOAST_DURATION_MS,
 } from './constants';
 import { getLinkId, limitGraph, saveJsonFile } from './utils/graph';
-import type { AlgorithmMode, ColorMode, GraphData, GraphNode } from './types';
+import type {
+  AlgorithmMode,
+  ColorMode,
+  GraphData,
+  GraphLink,
+  GraphNode,
+} from './types';
 import './App.css';
 
 const MIN_ZOOM_SCALE = 0.35;
@@ -36,7 +43,7 @@ const COMMUNITY_RADIUS = AUTHOR_RADIUS * 1.5; // 9
 
 type Toast = { id: string; text: string } | null;
 
-const isCommunityNode = (n: any): boolean =>
+const isCommunityNode = (n: GraphNode): boolean =>
 n?.type === 'community' || String(n?.id ?? '').startsWith('community-');
 
 export default function App() {
@@ -73,7 +80,7 @@ export default function App() {
     new Map()
   );
 
-  const lastFullJsonRef = useRef<any>(null);
+  const lastFullJsonRef = useRef<GraphData | null>(null);
 
   const [highlightedNodeIds, setHighlightedNodeIds] = useState<Set<string>>(
     new Set()
@@ -103,7 +110,7 @@ export default function App() {
   );
 
   const viewportRef = useRef<HTMLDivElement>(null!);
-  const graphRef = useRef<any>(null);
+  const graphRef = useRef<ForceGraphHandle | undefined>(undefined);
   const [viewportSize, setViewportSize] = useState({ w: 0, h: 0 });
 
   const clickTimerRef = useRef<number | null>(null);
@@ -247,11 +254,13 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (limited.truncated) {
+    if (!limited.truncated) return;
+    const timer = window.setTimeout(() => {
       showToast(
         `Граф слишком большой: показано ${limited.data.nodes.length} из ${limited.total} вершин.`
       );
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [limited.truncated, limited.total, limited.data.nodes.length, showToast]);
 
   // --- Физика ---
@@ -280,7 +289,7 @@ export default function App() {
       graph.d3Force(
         'collide',
         d3
-        .forceCollide((node: any) => {
+        .forceCollide((node: GraphNode) => {
           if (isCommunityNode(node)) return COMMUNITY_RADIUS + 6;
           return AUTHOR_RADIUS + 4;
         })
@@ -296,41 +305,50 @@ export default function App() {
     graph.d3ReheatSimulation?.();
   }, [algorithmMode, limited.data.nodes.length, limited.data.links.length]);
 
-  const [communityTopics, setCommunityTopics] = useState<CommunityTopic[]>([]);
-  const [communityTopicsLoading, setCommunityTopicsLoading] = useState(false);
-  const [communityTopicsError, setCommunityTopicsError] = useState<
-  string | null
-  >(null);
-  const communityTopicsRequestId = useRef(0);
+  const [communityTopicsResult, setCommunityTopicsResult] = useState<{
+    requestKey: string;
+    topics: CommunityTopic[];
+    error: string | null;
+  } | null>(null);
+  const communityTopicsRequestKey = `${algorithmMode}:${selectedCommunityId ?? ''}`;
+  const currentCommunityTopics =
+    communityTopicsResult?.requestKey === communityTopicsRequestKey
+      ? communityTopicsResult
+      : null;
+  const communityTopics = currentCommunityTopics?.topics ?? [];
+  const communityTopicsError = currentCommunityTopics?.error ?? null;
+  const communityTopicsLoading =
+    selectedCommunityId !== null && currentCommunityTopics === null;
 
   useEffect(() => {
-    communityTopicsRequestId.current += 1;
-    const requestId = communityTopicsRequestId.current;
-    setCommunityTopics([]);
-    setCommunityTopicsError(null);
     if (selectedCommunityId == null) {
-      setCommunityTopicsLoading(false);
       return;
     }
-    setCommunityTopicsLoading(true);
+    let active = true;
     fetchCommunityTopics()
     .then((topics) => {
-      if (requestId === communityTopicsRequestId.current) {
-        setCommunityTopics(topics);
+      if (active) {
+        setCommunityTopicsResult({
+          requestKey: communityTopicsRequestKey,
+          topics,
+          error: null,
+        });
       }
     })
     .catch((error: unknown) => {
       console.error('Community topics API error:', error);
-      if (requestId === communityTopicsRequestId.current) {
-        setCommunityTopicsError('Не удалось загрузить темы научных школ.');
-      }
-    })
-    .finally(() => {
-      if (requestId === communityTopicsRequestId.current) {
-        setCommunityTopicsLoading(false);
+      if (active) {
+        setCommunityTopicsResult({
+          requestKey: communityTopicsRequestKey,
+          topics: [],
+          error: 'Не удалось загрузить темы научных школ.',
+        });
       }
     });
-  }, [algorithmMode, selectedCommunityId, fetchCommunityTopics]);
+    return () => {
+      active = false;
+    };
+  }, [fetchCommunityTopics, communityTopicsRequestKey, selectedCommunityId]);
 
   const applyFiltersAndSearch = useCallback(async () => {
     setSearchModalOpen(false);
@@ -514,14 +532,14 @@ export default function App() {
     const graph = graphRef.current;
     if (!graph) return;
     const timer = window.setTimeout(() => {
-      graph.zoomTo?.(INITIAL_ZOOM_SCALE, 400);
+      graph.zoom(INITIAL_ZOOM_SCALE, 400);
       zoomDoneRef.current = true;
     }, 600);
     return () => window.clearTimeout(timer);
   }, [graphStatus, algorithmMode]);
 
   const nodeCanvasObject = (
-    node: any,
+    node: GraphNode,
     ctx: CanvasRenderingContext2D,
     scale: number
   ) => {
@@ -633,7 +651,7 @@ export default function App() {
     minZoom={MIN_ZOOM_SCALE}
     maxZoom={MAX_ZOOM_SCALE}
     nodeCanvasObject={nodeCanvasObject}
-    onNodeClick={(node: any) => {
+    onNodeClick={(node: GraphNode) => {
       if (
         pendingClickNodeRef.current &&
         pendingClickNodeRef.current.id === node.id
@@ -648,7 +666,7 @@ export default function App() {
     linkColor={
       algorithmMode === 'bigclam'
       ? () => 'rgba(255,255,255,0.45)'
-      : (link: any) =>
+      : (link: GraphLink) =>
       link.isHidden && showHiddenLinks
       ? '#ff4d4f'
       : 'rgba(255,255,255,0.3)'
@@ -656,7 +674,7 @@ export default function App() {
     linkWidth={
       algorithmMode === 'bigclam'
   ? () => 1.5
-  : (link: any) => (link.isHidden ? 2 : 1)
+  : (link: GraphLink) => (link.isHidden ? 2 : 1)
     }
     linkDirectionalParticles={() => 0}
     />

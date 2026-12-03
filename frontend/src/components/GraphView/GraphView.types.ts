@@ -1,20 +1,30 @@
 // src/components/GraphView/GraphView.types.ts
 import type { RefObject } from 'react';
-import type { ColorMode } from '../../types';
+import type {
+  ForceGraphMethods,
+  LinkObject,
+  NodeObject,
+} from 'react-force-graph-2d';
+import type { ColorMode, GraphData, GraphLink, GraphNode } from '../../types';
+
+export type ForceGraphHandle = ForceGraphMethods<
+  NodeObject<GraphNode>,
+  LinkObject<GraphNode, GraphLink>
+>;
 
 export interface GraphViewProps {
-  graphData: { nodes: any[]; links: any[] };
+  graphData: GraphData;
   viewportSize: { w: number; h: number };
   viewportRef: RefObject<HTMLDivElement>;
 
   colorMode: ColorMode;
   highlightCluster: boolean;
-  onNodeClick: (node: any) => void;
-  onNodeRightClick?: (node: any, event: MouseEvent) => void;
+  onNodeClick: (node: GraphNode) => void;
+  onNodeRightClick?: (node: GraphNode, event: MouseEvent) => void;
   onBackgroundClick?: () => void;
-  graphRef?: RefObject<any>;
+  graphRef?: RefObject<ForceGraphHandle | undefined>;
   nodeCanvasObject?: (
-    node: any,
+    node: GraphNode,
     ctx: CanvasRenderingContext2D,
     globalScale: number
   ) => void;
@@ -22,9 +32,9 @@ export interface GraphViewProps {
     ctx: CanvasRenderingContext2D,
     globalScale: number
   ) => void;
-  linkColor?: (link: any) => string;
-  linkWidth?: (link: any) => number;
-  linkDirectionalParticles?: (link: any) => number;
+  linkColor?: (link: GraphLink) => string;
+  linkWidth?: (link: GraphLink) => number;
+  linkDirectionalParticles?: (link: GraphLink) => number;
 
   minZoom?: number;
   maxZoom?: number;

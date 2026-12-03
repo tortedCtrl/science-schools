@@ -2,6 +2,7 @@
 import { useEffect } from 'react';
 import ForceGraph2D from 'react-force-graph-2d';
 import type { GraphViewProps } from './GraphView.types';
+import type { GraphLink, GraphNode } from '../../types';
 
 const LABEL_FADE_START = 1;
 const LABEL_FADE_END = 1.5;
@@ -48,7 +49,7 @@ export function GraphView({
   }, [viewportRef]);
 
   const defaultNodeCanvasObject = (
-    node: any,
+    node: GraphNode,
     ctx: CanvasRenderingContext2D,
     globalScale: number
   ) => {
@@ -103,7 +104,7 @@ export function GraphView({
   return (
     <main className="graph-viewport" ref={viewportRef}>
     {viewportSize.w > 0 && viewportSize.h > 0 && (
-      <ForceGraph2D
+      <ForceGraph2D<GraphNode, GraphLink>
       ref={graphRef}
       graphData={graphData}
       width={viewportSize.w}
@@ -113,12 +114,12 @@ export function GraphView({
       onZoom={onZoom}
       linkColor={
         linkColor ??
-        ((link: any) => (link.isHidden ? '#ff4d4f' : '#ffffff'))
+        ((link: GraphLink) => (link.isHidden ? '#ff4d4f' : '#ffffff'))
       }
       linkWidth={
-        linkWidth ?? ((link: any) => (link.isHidden ? 2.5 : 1.5))
+        linkWidth ?? ((link: GraphLink) => (link.isHidden ? 2.5 : 1.5))
       }
-      linkCurvature={(link: any) => (link.isHidden ? 0.3 : 0)}
+      linkCurvature={(link: GraphLink) => (link.isHidden ? 0.3 : 0)}
       nodeCanvasObject={nodeCanvasObject ?? defaultNodeCanvasObject}
       onNodeClick={onNodeClick}
       onNodeRightClick={onNodeRightClick}

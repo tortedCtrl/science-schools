@@ -6,10 +6,14 @@ import type { GraphData, GraphLink, GraphNode } from '../types';
  * Безопасное чтение ID связи (для обхода d3-объектов,
  * которыми d3-force заменяет source/target после первого рендера).
  */
-export const getLinkId = (linkProp: any): string => {
-  if (!linkProp) return '';
-  if (typeof linkProp === 'object') return linkProp.id || '';
-  return String(linkProp);
+export const getLinkId = (linkProp: unknown): string => {
+  if (typeof linkProp === 'string') return linkProp;
+  if (typeof linkProp === 'number') return String(linkProp);
+  if (typeof linkProp === 'object' && linkProp !== null && 'id' in linkProp) {
+    const id = linkProp.id;
+    if (typeof id === 'string' || typeof id === 'number') return String(id);
+  }
+  return '';
 };
 
 /**
@@ -43,10 +47,20 @@ export async function saveJsonFile(
   const json = JSON.stringify(data, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
 
-  const anyWindow = window as any;
-  if (typeof anyWindow.showSaveFilePicker === 'function') {
+  const saveWindow = window as Window & {
+    showSaveFilePicker?: (options: {
+      suggestedName: string;
+      types: { description: string; accept: Record<string, string[]> }[];
+    }) => Promise<{
+      createWritable: () => Promise<{
+        write: (data: Blob) => Promise<void>;
+        close: () => Promise<void>;
+      }>;
+    }>;
+  };
+  if (typeof saveWindow.showSaveFilePicker === 'function') {
     try {
-      const handle = await anyWindow.showSaveFilePicker({
+      const handle = await saveWindow.showSaveFilePicker({
         suggestedName,
         types: [
           {
@@ -59,9 +73,16 @@ export async function saveJsonFile(
       await writable.write(blob);
       await writable.close();
       return;
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Пользователь отменил — тихо выходим.
-      if (err?.name === 'AbortError') return;
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'name' in err &&
+        err.name === 'AbortError'
+      ) {
+        return;
+      }
       // Иначе падаем в фолбэк.
     }
   }

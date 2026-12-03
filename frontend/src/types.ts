@@ -6,18 +6,29 @@ export type GraphNode = {
     id: string;
     name?: string;
     community_id?: number | null;
-    location?: string;
+    location?: 'RU' | 'INT';
     type?: string;
     info?: string;
     memberCount?: number;
-    [key: string]: any;
+    parentCommunityId?: number;
+    originalNodeId?: string;
+    isCommunity?: boolean;
+    isAnchor?: boolean;
+    val?: number;
+    x?: number;
+    y?: number;
+    vx?: number;
+    vy?: number;
+    fx?: number;
+    fy?: number;
 };
 
 export type GraphLink = {
     source: string | GraphNode;
     target: string | GraphNode;
     isHidden?: boolean;
-    [key: string]: any;
+    isInvisible?: boolean;
+    weight?: number;
 };
 
 export type GraphData = {

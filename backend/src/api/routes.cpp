@@ -4,6 +4,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -17,6 +18,7 @@ namespace schools::api {
 namespace {
 
 constexpr const char* kJsonContentType = "application/json";
+constexpr std::size_t kMaxSummaryGraphBytes = 10 * 1024 * 1024;
 
 void SendJson(httplib::Response& response, const std::string& body,
               int status = 200) {
@@ -79,13 +81,39 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                     );
                 });
   server.Post("/ai/summary",
-            [&ai, &query](const httplib::Request& request,
+            [&ai](const httplib::Request& request,
                           httplib::Response& response) {
-              const std::string algorithm =
-                  request.has_param("algorithm")
-                      ? request.get_param_value("algorithm")
-                      : "leiden";
+              if (request.body.size() > kMaxSummaryGraphBytes) {
+                SendJson(response, R"({"error":"graph payload is too large"})",
+                         413);
+                return;
+              }
 
+              nlohmann::json graph;
+              try {
+                graph = nlohmann::json::parse(request.body);
+              } catch (const nlohmann::json::exception&) {
+                SendJson(response,
+                         R"({"error":"invalid graph JSON"})",
+                         400);
+                return;
+              }
+
+              if (!graph.is_object() ||
+                  !graph.contains("algorithm") ||
+                  !graph["algorithm"].is_string() ||
+                  !graph.contains("nodes") ||
+                  !graph["nodes"].is_array() ||
+                  !graph.contains("links") ||
+                  !graph["links"].is_array()) {
+                SendJson(response,
+                         R"({"error":"graph must contain algorithm, nodes, and links"})",
+                         400);
+                return;
+              }
+
+              const std::string algorithm =
+                  graph["algorithm"].get<std::string>();
               if (algorithm != "leiden" && algorithm != "bigclam") {
                 SendJson(response,
                          R"({"error":"invalid algorithm"})",
@@ -93,14 +121,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                 return;
               }
 
-              auto graph = query.GetGraphJson(algorithm);
-
-              if (!graph) {
-                SendError(response, graph.error());
-                return;
-              }
-
-              auto summary = ai.GenerateSummary(*graph);
+              auto summary = ai.GenerateSummary(request.body);
 
               if (!summary) {
                 SendError(response, summary.error());

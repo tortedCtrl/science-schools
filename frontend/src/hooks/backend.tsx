@@ -2,6 +2,7 @@
 import { useCallback } from 'react';
 
 import { api } from '../api';
+import type { SerializableGraph } from '../utils/graph';
 
 export type CommunityTopic = {
     topic_id: string;
@@ -42,6 +43,7 @@ export type GraphNode = {
     type: 'person';
     location: 'RU' | 'INT';
     info?: string;
+    weighted_degree: number;
     val: number;
 };
 
@@ -95,6 +97,7 @@ export function useGraph(
                     type: 'person' as const,
                     location: (node.institution_name ? 'RU' : 'INT') as 'RU' | 'INT',
                     info: node.institution_name ?? undefined,
+                    weighted_degree: node.weighted_degree,
                     val: 1,
                 };
             });
@@ -114,16 +117,6 @@ export function useGraph(
             }));
         return { nodes, links, memberships };
     }, [algorithm]);
-}
-
-export async function fetchGraphFile(
-    algorithm: 'leiden' | 'bigclam'
-): Promise<Blob> {
-    const response = await api.get<Blob>('/graph', {
-        params: { algorithm },
-        responseType: 'blob',
-    });
-    return response.data;
 }
 
 export function useCommunityTopics(
@@ -190,6 +183,7 @@ export async function fetchNeighborhood(
             type: 'person',
             location: node.institution_name ? 'RU' : 'INT',
             info: node.institution_name ?? undefined,
+            weighted_degree: node.weighted_degree,
             val: 1,
         };
     });
@@ -229,20 +223,19 @@ export async function searchAuthors(
     return response.data;
 }
 
-export function useGenerateSummary(
-    algorithm: 'leiden' | 'bigclam'
-): () => Promise<string> {
-    return useCallback(async () => {
+export function useGenerateSummary(): (
+    graph: SerializableGraph
+) => Promise<string> {
+    return useCallback(async (graph) => {
         const response = await api.post<SummaryResponse>(
             '/ai/summary',
-            undefined,
-            { params: { algorithm } }
+            graph
         );
         if (typeof response.data?.summary !== 'string' || !response.data.summary.trim()) {
             throw new Error('Backend returned an empty summary.');
         }
         return response.data.summary;
-    }, [algorithm]);
+    }, []);
 }
 
 // Search by the scientific topics already stored in PostgreSQL.

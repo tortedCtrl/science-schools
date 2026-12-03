@@ -14,6 +14,7 @@ export type GraphNode = {
     originalNodeId?: string;
     isCommunity?: boolean;
     isAnchor?: boolean;
+    weighted_degree?: number;
     val?: number;
     x?: number;
     y?: number;

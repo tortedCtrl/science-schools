@@ -1,15 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AlgorithmMode } from '../types';
+import type { AlgorithmMode, GraphData } from '../types';
 import { useGenerateSummary } from '../hooks/backend';
+import { serializeGraphData } from '../utils/graph';
 
 interface SummaryPanelProps {
     open: boolean;
     onToggle: () => void;
     algorithm: AlgorithmMode;
+    graphData: GraphData;
+    memberships: ReadonlyMap<string, number[]>;
 }
 
-export function SummaryPanel({ open, onToggle, algorithm }: SummaryPanelProps) {
-    const generateSummary = useGenerateSummary(algorithm);
+export function SummaryPanel({
+    open,
+    onToggle,
+    algorithm,
+    graphData,
+    memberships,
+}: SummaryPanelProps) {
+    const generateSummary = useGenerateSummary();
     const [summary, setSummary] = useState('');
     const [loading, setLoading] = useState(false);
     const requestIdRef = useRef(0);
@@ -23,7 +32,9 @@ export function SummaryPanel({ open, onToggle, algorithm }: SummaryPanelProps) {
         setSummary('');
         setLoading(true);
         try {
-            const result = await generateSummary();
+            const result = await generateSummary(
+                serializeGraphData(graphData, algorithm, memberships)
+            );
             if (requestId === requestIdRef.current) {
                 setSummary(result);
             }

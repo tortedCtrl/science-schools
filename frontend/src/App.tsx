@@ -9,7 +9,6 @@ import {
 } from 'react';
 import * as d3 from 'd3-force';
 import {
-  fetchGraphFile,
   fetchNeighborhood,
   useCommunityTopics,
   useGraph,
@@ -26,7 +25,12 @@ import {
   MAX_MULTI_OPEN_COMMUNITIES,
   TOAST_DURATION_MS,
 } from './constants';
-import { getLinkId, limitGraph, saveBlobFile } from './utils/graph';
+import {
+  getLinkId,
+  limitGraph,
+  saveBlobFile,
+  serializeGraphData,
+} from './utils/graph';
 import type {
   AlgorithmMode,
   GraphData,
@@ -40,6 +44,7 @@ const INITIAL_ZOOM_SCALE = 1.2;
 
 const AUTHOR_RADIUS = 6;
 const COMMUNITY_RADIUS = AUTHOR_RADIUS * 1.5; // 9
+const EMPTY_MEMBERSHIPS: ReadonlyMap<string, number[]> = new Map();
 
 type Toast = { id: string; text: string } | null;
 
@@ -67,6 +72,8 @@ export default function App() {
   const [topicNeighborhood, setTopicNeighborhood] = useState<GraphData | null>(
     null
   );
+  const [topicNeighborhoodMemberships, setTopicNeighborhoodMemberships] =
+    useState<Map<string, number[]> | null>(null);
   const [graphData, setGraphData] = useState<GraphData>({
     nodes: [],
     links: [],
@@ -105,6 +112,9 @@ export default function App() {
     algorithmMode,
     selectedCommunityId
   );
+  const displayedMemberships =
+    topicNeighborhoodMemberships ??
+    (algorithmMode === 'bigclam' ? memberships : EMPTY_MEMBERSHIPS);
 
   const viewportRef = useRef<HTMLDivElement>(null!);
   const graphRef = useRef<ForceGraphHandle | undefined>(undefined);
@@ -176,6 +186,7 @@ export default function App() {
       setLoading(true);
       setGraphStatus('loading');
       setTopicNeighborhood(null);
+      setTopicNeighborhoodMemberships(null);
       setSelectedNode(null);
       setMainSearchNodeId(null);
       setHighlightedNodeIds(new Set());
@@ -352,6 +363,7 @@ export default function App() {
     setSearchModalOpen(false);
     setFiltersOnlyModalOpen(false);
     setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
 
     if (algorithmMode === 'bigclam') {
       return;
@@ -426,6 +438,7 @@ export default function App() {
     setLoading(true);
     setGraphStatus('loading');
     setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setMainSearchNodeId(null);
     setHighlightedNodeIds(new Set());
@@ -438,6 +451,7 @@ export default function App() {
       );
       const neighborhood = { nodes: result.nodes, links: result.links };
       setTopicNeighborhood(neighborhood);
+      setTopicNeighborhoodMemberships(result.memberships);
       setSelectedNode(
         result.nodes.find((node) => String(node.id) === String(authorId)) ?? null
       );
@@ -458,6 +472,7 @@ export default function App() {
     if (mode === algorithmMode) return;
     setAlgorithmMode(mode);
     setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
@@ -518,6 +533,7 @@ export default function App() {
     setDrilldownCommunityIds(ids);
     setAlgorithmMode('leiden');
     setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
@@ -549,6 +565,7 @@ export default function App() {
     setDrilldownCommunityIds(null);
     setAlgorithmMode('bigclam');
     setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
@@ -556,7 +573,20 @@ export default function App() {
 
   const downloadGraph = async () => {
     try {
-      const graphFile = await fetchGraphFile(algorithmMode);
+      const graphFile = new Blob(
+        [
+          JSON.stringify(
+            serializeGraphData(
+              limited.data,
+              algorithmMode,
+              displayedMemberships
+            ),
+            null,
+            2
+          ),
+        ],
+        { type: 'application/json' }
+      );
       const date = new Date().toISOString().slice(0, 10);
       const name = `graph-${algorithmMode}-${date}.json`;
       await saveBlobFile(graphFile, name);
@@ -599,6 +629,8 @@ export default function App() {
     ctx.arc(x, y, baseRadius, 0, 2 * Math.PI);
     if (isCommunity) {
       ctx.fillStyle = '#eb2f96';
+    } else if (algorithmMode === 'leiden' && node.community_id != null) {
+      ctx.fillStyle = `hsl(${(node.community_id * 137.508) % 360} 70% 55%)`;
     } else {
       ctx.fillStyle = node.type === 'project' ? '#52c41a' : '#1890ff';
     }
@@ -642,6 +674,8 @@ export default function App() {
       open={leftOpen}
       onToggle={() => setLeftOpen((v) => !v)}
       algorithm={algorithmMode}
+      graphData={limited.data}
+      memberships={displayedMemberships}
     />
 
     <div className="graph-stage">
@@ -653,7 +687,7 @@ export default function App() {
     }`}
     onClick={() => switchAlgorithmMode('bigclam')}
     >
-    Сообщества
+    BigCLAM
     </button>
     <button
     type="button"
@@ -662,7 +696,7 @@ export default function App() {
     }`}
     onClick={() => switchAlgorithmMode('leiden')}
     >
-    Авторы
+    Leiden
     </button>
     </div>
 
@@ -740,9 +774,7 @@ export default function App() {
     onOpenFilters={() => setFiltersOnlyModalOpen(true)}
     onDownloadGraph={downloadGraph}
     downloadDisabled={
-      algorithmMode === 'bigclam'
-  ? rawGraph.nodes.length === 0
-  : fullGraphData.nodes.length === 0
+      limited.data.nodes.length === 0
     }
     backToCommunitiesVisible={Boolean(
       drilldownCommunityIds && drilldownCommunityIds.length > 0

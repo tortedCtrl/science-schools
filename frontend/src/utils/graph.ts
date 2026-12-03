@@ -1,6 +1,54 @@
 // src/utils/graph.ts
 import { MAX_DISPLAYED_NODES } from '../constants';
-import type { GraphData, GraphLink, GraphNode } from '../types';
+import type { AlgorithmMode, GraphData, GraphLink, GraphNode } from '../types';
+
+export type SerializableGraph = {
+  algorithm: AlgorithmMode;
+  nodes: {
+    id: string;
+    name: string | null;
+    community_id: number | null;
+    communities: { community_id: number }[];
+    institution_name: string | null;
+    weighted_degree: number | null;
+  }[];
+  links: {
+    source: string;
+    target: string;
+    weight?: number;
+  }[];
+};
+
+export function serializeGraphData(
+  data: GraphData,
+  algorithm: AlgorithmMode,
+  memberships: ReadonlyMap<string, number[]> = new Map()
+): SerializableGraph {
+  const nodeIds = new Set(data.nodes.map((node) => String(node.id)));
+  const nodes = data.nodes.map((node) => {
+    const communityIds = [
+      ...new Set(
+        memberships.get(String(node.id)) ??
+          (node.community_id == null ? [] : [node.community_id])
+      ),
+    ];
+    return {
+      id: String(node.id),
+      name: node.name ?? null,
+      community_id: node.community_id ?? communityIds[0] ?? null,
+      communities: communityIds.map((community_id) => ({ community_id })),
+      institution_name: node.info ?? null,
+      weighted_degree: node.weighted_degree ?? null,
+    };
+  });
+  const links = data.links.flatMap((link) => {
+    const source = getLinkId(link.source);
+    const target = getLinkId(link.target);
+    if (!nodeIds.has(source) || !nodeIds.has(target)) return [];
+    return [{ source, target, weight: link.weight }];
+  });
+  return { algorithm, nodes, links };
+}
 
 /**
  * Безопасное чтение ID связи (для обхода d3-объектов,

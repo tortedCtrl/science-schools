@@ -8,13 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <filesystem>
 #include <functional>
 #include <future>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <omp.h>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -83,9 +82,11 @@ struct AlgorithmResults {
   std::vector<domain::CommunityTopic> leiden_topics;
   std::vector<domain::Membership> bigclam;
   std::vector<domain::CommunityTopic> bigclam_topics;
+  std::optional<Error> leiden_error;
+  std::optional<Error> bigclam_error;
 };
 
-Result<AlgorithmResults> RunAlgorithms(
+AlgorithmResults RunAlgorithms(
     const Config& config, std::span<const domain::Edge> edges,
     std::span<const domain::ArticleTopicInput> topic_inputs,
     int leiden_threads, int bigclam_threads, bool show_timer_logs) {
@@ -112,27 +113,33 @@ Result<AlgorithmResults> RunAlgorithms(
   });
   auto leiden = leiden_future.get();
   auto bigclam = bigclam_future.get();
-  if (!leiden) {
-    return std::unexpected(leiden.error());
+  AlgorithmResults results;
+  if (leiden) {
+    results.leiden = std::move(*leiden);
+  } else {
+    results.leiden_error = leiden.error();
   }
-  if (!bigclam) {
-    return std::unexpected(bigclam.error());
+  if (bigclam) {
+    results.bigclam = std::move(*bigclam);
+  } else {
+    results.bigclam_error = bigclam.error();
   }
 
-  AlgorithmResults results;
-  results.leiden = std::move(*leiden);
-  results.bigclam = std::move(*bigclam);
   const schools::ScopedTimer topics_timer{"CommunityTopics", show_timer_logs};
-  results.leiden_topics = ComputeCommunityTopics(
-      results.leiden, topic_inputs, domain::CommunityAlgorithm::kLeiden);
-  results.bigclam_topics = ComputeCommunityTopics(
-      results.bigclam, topic_inputs, domain::CommunityAlgorithm::kBigClam);
+  if (!results.leiden_error) {
+    results.leiden_topics = ComputeCommunityTopics(
+        results.leiden, topic_inputs, domain::CommunityAlgorithm::kLeiden);
+  }
+  if (!results.bigclam_error) {
+    results.bigclam_topics = ComputeCommunityTopics(
+        results.bigclam, topic_inputs, domain::CommunityAlgorithm::kBigClam);
+  }
   return results;
 }
 
 Result<std::pair<std::int64_t, std::int64_t>> SaveAlgorithmResults(
-    repository::CommunityRepository& communities, const AlgorithmResults& results,
-    bool show_timer_logs) {
+    repository::AnyCommunityRepository::ref communities,
+    const AlgorithmResults& results, bool show_timer_logs) {
   std::int64_t leiden_run_id{};
   {
     const schools::ScopedTimer timer{"SaveLeidenResults", show_timer_logs};
@@ -157,7 +164,8 @@ Result<std::pair<std::int64_t, std::int64_t>> SaveAlgorithmResults(
 }
 
 Result<domain::IngestResult> RunAndSaveAlgorithms(
-    const Config& config, repository::CommunityRepository& communities,
+    const Config& config,
+    repository::AnyCommunityRepository::ref communities,
     std::span<const domain::Edge> edges,
     std::span<const domain::ArticleTopicInput> topic_inputs,
     domain::IngestResult result) {
@@ -166,21 +174,49 @@ Result<domain::IngestResult> RunAndSaveAlgorithms(
   const bool show_timer_logs = config.show_timer_logs;
   auto algorithms = RunAlgorithms(config, edges, topic_inputs, leiden_threads,
                                   bigclam_threads, show_timer_logs);
-  if (!algorithms) {
-    return std::unexpected(algorithms.error());
+  std::optional<Error> algorithm_error = algorithms.leiden_error;
+  if (!algorithm_error) {
+    algorithm_error = algorithms.bigclam_error;
   }
-  const schools::ScopedTimer save_timer{"SaveAlgorithmResults", show_timer_logs};
-  auto saved = SaveAlgorithmResults(communities, *algorithms,
-                                    config.show_timer_logs);
-  if (!saved) {
-    return std::unexpected(saved.error());
+  std::int64_t leiden_run_id{};
+  std::int64_t bigclam_run_id{};
+  const schools::ScopedTimer save_timer{"SaveAlgorithmResults",
+                                        show_timer_logs};
+  if (!algorithm_error) {
+    auto saved =
+        SaveAlgorithmResults(communities, algorithms, show_timer_logs);
+    if (!saved) {
+      return std::unexpected(saved.error());
+    }
+    leiden_run_id = saved->first;
+    bigclam_run_id = saved->second;
+  } else {
+    if (!algorithms.leiden_error) {
+      auto saved = communities.SaveLeidenResults(algorithms.leiden,
+                                                 algorithms.leiden_topics);
+      if (!saved) {
+        return std::unexpected(saved.error());
+      }
+      leiden_run_id = *saved;
+    }
+    if (!algorithms.bigclam_error) {
+      auto saved = communities.SaveBigClamResults(algorithms.bigclam,
+                                                  algorithms.bigclam_topics);
+      if (!saved) {
+        return std::unexpected(saved.error());
+      }
+      bigclam_run_id = *saved;
+    }
   }
-  result.communities = algorithms->leiden.size();
+  if (algorithm_error) {
+    return std::unexpected(*algorithm_error);
+  }
+  result.communities = algorithms.leiden.size();
   spdlog::info(
       "Ingest: saved Leiden run {} ({} memberships) and BigCLAM run {} "
       "({} memberships); {} authors, {} edges, {} articles",
-      saved->first, algorithms->leiden.size(), saved->second,
-      algorithms->bigclam.size(), result.authors, result.edges,
+      leiden_run_id, algorithms.leiden.size(), bigclam_run_id,
+      algorithms.bigclam.size(), result.authors, result.edges,
       result.articles);
   spdlog::info("Processing finished");
   return result;
@@ -279,217 +315,25 @@ Result<PreparedGraph> PrepareGraph(
 
 }  // namespace
 
-IngestService::IngestService(const Config& config,
-                             repository::IngestRepository& repository,
-                             repository::CommunityRepository& communities,
-                             repository::GraphRepository& graph)
+IngestService::IngestService(
+    const Config& config, repository::AnyIngestRepository::ref repository,
+    repository::AnyCommunityRepository::ref communities,
+    repository::AnyGraphRepository::ref graph, AnyIngestSource::ref source)
     : config_{config},
       repository_{repository},
       communities_{communities},
       graph_{graph},
-      limiter_{config.openalex_rps} {}
-
-openalex::ClientOptions IngestService::ClientOptions() const {
-  openalex::ClientOptions options{};
-  options.mailto = config_.openalex_mailto;
-  options.api_key = config_.openalex_api_key;
-  options.max_retries = config_.openalex_max_retries;
-  return options;
-}
-
-Result<std::vector<domain::Author>> IngestService::LoadAuthors() {
-  const int page_size = std::max(config_.ingest_author_page_size, 1);
-  const int page_count =
-      std::max((config_.ingest_max_authors + page_size - 1) / page_size, 1);
-
-  std::vector<std::vector<domain::Author>> pages(
-      static_cast<std::size_t>(page_count));
-  std::atomic<int> next_page{0};
-  std::atomic<int> completed_pages{0};
-  std::atomic<bool> failed{false};
-  std::mutex error_mutex;
-  std::optional<Error> error;
-
-  const auto record_error = [&](Error value) {
-    failed.store(true);
-    const std::scoped_lock lock(error_mutex);
-    if (!error.has_value()) {
-      error = std::move(value);
-    }
-  };
-
-  const int worker_count = std::min(config_.ingest_concurrency, page_count);
-  std::vector<std::jthread> workers;
-  workers.reserve(static_cast<std::size_t>(worker_count));
-
-  for (int worker = 0; worker < worker_count; ++worker) {
-    workers.emplace_back([&] {
-      openalex::OpenAlexClient client(ClientOptions(), limiter_);
-      while (!failed.load()) {
-        const int page = next_page.fetch_add(1);
-        if (page >= page_count) {
-          return;
-        }
-        auto result = client.FetchAuthorsPage(page + 1, page_size);
-        if (!result) {
-          const Error& fetch_error = result.error();
-          record_error(Error{
-              .code = fetch_error.code,
-              .message = fmt::format("OpenAlex author page {} failed: {}",
-                                     page + 1, fetch_error.message)});
-          return;
-        }
-        pages[static_cast<std::size_t>(page)] = std::move(*result);
-        const int completed = completed_pages.fetch_add(1) + 1;
-        const int log_interval = std::max(page_count / 10, 1);
-        if (completed == 1 || completed == page_count ||
-            completed % log_interval == 0) {
-          spdlog::info(
-              "Download progress: completed author pages {}/{} (page {}: {} "
-              "authors)",
-              completed, page_count, page + 1,
-              pages[static_cast<std::size_t>(page)].size());
-        }
-      }
-    });
-  }
-  workers.clear();  // jthread destructors join all workers
-
-  if (error.has_value()) {
-    return std::unexpected(std::move(*error));
-  }
-
-  std::vector<domain::Author> authors;
-  std::unordered_set<std::string> seen;
-  authors.reserve(static_cast<std::size_t>(config_.ingest_max_authors));
-  for (const auto& page : pages) {
-    for (const domain::Author& author : page) {
-      if (authors.size() >=
-          static_cast<std::size_t>(config_.ingest_max_authors)) {
-        return authors;
-      }
-      if (author.openalex_id.empty() ||
-          !seen.insert(author.openalex_id).second) {
-        continue;
-      }
-      authors.push_back(author);
-    }
-  }
-  return authors;
-}
-
-Result<std::vector<domain::Work>> IngestService::LoadWorks(
-    std::span<const domain::Author> authors) {
-  const int batch_size = std::max(config_.ingest_work_batch_size, 1);
-  std::vector<std::vector<std::string>> batches;
-  for (std::size_t offset = 0; offset < authors.size();
-       offset += static_cast<std::size_t>(batch_size)) {
-    const std::size_t count =
-        std::min(static_cast<std::size_t>(batch_size), authors.size() - offset);
-    std::vector<std::string> ids;
-    ids.reserve(count);
-    for (const domain::Author& author : authors.subspan(offset, count)) {
-      ids.push_back(author.openalex_id);
-    }
-    batches.push_back(std::move(ids));
-  }
-
-  std::unordered_set<std::string> selected_authors;
-  selected_authors.reserve(authors.size());
-  for (const domain::Author& author : authors) {
-    selected_authors.insert(author.openalex_id);
-  }
-
-  std::unordered_map<std::string, domain::Work> works;
-  std::mutex merge_mutex;
-  std::atomic<std::size_t> next_batch{0};
-  std::atomic<std::size_t> completed_batches{0};
-  std::atomic<bool> failed{false};
-  std::mutex error_mutex;
-  std::optional<Error> error;
-
-  const auto record_error = [&](Error value) {
-    failed.store(true);
-    const std::scoped_lock lock(error_mutex);
-    if (!error.has_value()) {
-      error = std::move(value);
-    }
-  };
-
-  const int worker_count = std::min<int>(config_.ingest_concurrency,
-                                         static_cast<int>(batches.size()));
-  if (worker_count == 0) {
-    return std::vector<domain::Work>{};
-  }
-
-  std::vector<std::jthread> workers;
-  workers.reserve(static_cast<std::size_t>(worker_count));
-
-  for (int worker = 0; worker < worker_count; ++worker) {
-    workers.emplace_back([&] {
-      openalex::OpenAlexClient client(ClientOptions(), limiter_);
-      while (!failed.load()) {
-        const std::size_t batch = next_batch.fetch_add(1);
-        if (batch >= batches.size()) {
-          return;
-        }
-        std::size_t batch_work_count{0};
-        for (int page = 1; page <= config_.ingest_work_pages; ++page) {
-          auto page_works =
-              client.FetchWorksPage(batches[batch], selected_authors, page,
-                                    config_.ingest_work_page_size);
-          if (!page_works) {
-            const Error& fetch_error = page_works.error();
-            record_error(Error{
-                .code = fetch_error.code,
-                .message = fmt::format(
-                    "OpenAlex works batch {}/{} page {} failed: {}",
-                    batch + 1, batches.size(), page, fetch_error.message)});
-            return;
-          }
-
-          batch_work_count += page_works->size();
-          const std::scoped_lock lock(merge_mutex);
-          for (domain::Work& work : *page_works) {
-            const std::string work_id = work.openalex_id;
-            works.emplace(work_id, std::move(work));
-          }
-        }
-        const std::size_t completed = completed_batches.fetch_add(1) + 1;
-        const std::size_t log_interval =
-            std::max(batches.size() / 10, std::size_t{1});
-        if (completed == 1 || completed == batches.size() ||
-            completed % log_interval == 0) {
-          spdlog::info(
-              "Download progress: completed work batches {}/{} (batch {}: {} "
-              "works)",
-              completed, batches.size(), batch + 1, batch_work_count);
-        }
-      }
-    });
-  }
-  workers.clear();
-
-  if (error.has_value()) {
-    return std::unexpected(std::move(*error));
-  }
-
-  std::vector<domain::Work> result;
-  result.reserve(works.size());
-  for (auto& [id, work] : works) {
-    (void)id;
-    result.push_back(std::move(work));
-  }
-  return result;
-}
+      source_{source} {}
 
 Result<domain::IngestResult> IngestService::Run() {
-  spdlog::info("Download started: fetching up to {} authors with {} workers "
-               "and {} req/s",
-               config_.ingest_max_authors, config_.ingest_concurrency,
-               config_.openalex_rps);
+  spdlog::info(
+      "Download started: fetching up to {} authors with {} workers "
+      "and {} req/s",
+      config_.ingest_max_authors, config_.ingest_concurrency,
+      config_.openalex_rps);
   {
-    const schools::ScopedTimer timer{"ClearImportData", config_.show_timer_logs};
+    const schools::ScopedTimer timer{"ClearImportData",
+                                     config_.show_timer_logs};
     auto cleared = repository_.ClearImportData();
     if (!cleared) {
       return std::unexpected(cleared.error());
@@ -499,7 +343,7 @@ Result<domain::IngestResult> IngestService::Run() {
   std::vector<domain::Author> authors;
   {
     const schools::ScopedTimer timer{"LoadAuthors", config_.show_timer_logs};
-    auto loaded = LoadAuthors();
+    auto loaded = source_.LoadAuthors();
     if (!loaded) {
       return std::unexpected(loaded.error());
     }
@@ -518,7 +362,7 @@ Result<domain::IngestResult> IngestService::Run() {
   std::vector<domain::Work> works;
   {
     const schools::ScopedTimer timer{"LoadWorks", config_.show_timer_logs};
-    auto loaded = LoadWorks(authors);
+    auto loaded = source_.LoadWorks(authors);
     if (!loaded) {
       return std::unexpected(loaded.error());
     }

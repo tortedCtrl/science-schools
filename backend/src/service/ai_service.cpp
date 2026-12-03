@@ -143,16 +143,10 @@ Result<std::string> AIService::GenerateSummary(
 
   HeaderList headers{raw_headers};
 
-  raw_headers = curl_slist_append(
-      headers.get(), authorization.c_str());
-
-  if (raw_headers == nullptr) {
+  if (curl_slist_append(headers.get(), authorization.c_str()) == nullptr) {
     return MakeError(Errc::kInternal,
                      "failed to create authorization header");
   }
-
-  (void)headers.release();
-  headers.reset(raw_headers);
 
   curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());

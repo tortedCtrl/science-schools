@@ -147,8 +147,8 @@ export async function fetchMockCommunityTopics(
     await new Promise((r) => setTimeout(r, 150));
     if (communityId == null) return [];
     return [
-        { topic_id: `t-${communityId}-1`, name: 'Машинное обучение', weight: 0.912 },
-        { topic_id: `t-${communityId}-2`, name: 'Квантовые вычисления', weight: 0.734 },
-        { topic_id: `t-${communityId}-3`, name: 'Биоинформатика', weight: 0.521 },
+        { topic_id: `t-${communityId}-1`, name: 'Машинное обучение', weight: 0.912, article_count: 42 },
+        { topic_id: `t-${communityId}-2`, name: 'Квантовые вычисления', weight: 0.734, article_count: 31 },
+        { topic_id: `t-${communityId}-3`, name: 'Биоинформатика', weight: 0.521, article_count: 18 },
     ];
 }

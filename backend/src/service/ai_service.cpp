@@ -141,7 +141,7 @@ Result<std::string> AIService::GenerateSummary(
                      "failed to create HTTP headers");
   }
 
-  HeaderList headers{raw_headers};
+  const HeaderList headers{raw_headers};
 
   if (curl_slist_append(headers.get(), authorization.c_str()) == nullptr) {
     return MakeError(Errc::kInternal,

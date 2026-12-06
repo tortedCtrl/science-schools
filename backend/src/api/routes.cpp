@@ -18,7 +18,7 @@ namespace schools::api {
 namespace {
 
 constexpr const char* kJsonContentType = "application/json";
-constexpr std::size_t kMaxSummaryGraphBytes = 10 * 1024 * 1024;
+constexpr std::size_t kMaxSummaryGraphBytes = std::size_t{10} * 1024 * 1024;
 
 void SendJson(httplib::Response& response, const std::string& body,
               int status = 200) {

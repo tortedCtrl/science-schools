@@ -542,9 +542,11 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
   imported_works_count = works.size();
   imported_authors_count = authors_by_id.size();
 
-  if (successful_files == 0) {
-    log_summary("failed", "no_files_loaded");
-    return MakeError(Errc::kUnavailable, "no snapshot works files were loaded");
+  if (skipped_files != 0 || successful_files == 0) {
+    log_summary("failed", "incomplete_download");
+    return MakeError(Errc::kUnavailable,
+                     "snapshot download incomplete: {} of {} files loaded",
+                     successful_files, selection.files.size());
   }
   std::vector<domain::Author> authors;
   auto prepared = [&] {
@@ -575,38 +577,42 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
   edge_count = prepared->edges.size();
   std::unordered_map<std::string, domain::Work>{}.swap(works);
 
-  {
-    const schools::ScopedTimer publish_timer{"SnapshotPublish",
-                                             config_.show_timer_logs};
-    auto cleared = repository_.ClearImportData();
-    if (!cleared) {
-      log_summary("failed", "clear_failed");
-      return std::unexpected(cleared.error());
-    }
-    auto graph_saved = repository_.SaveGraph(
-        authors, prepared->edges, prepared->articles, prepared->links);
-    if (!graph_saved) {
-      log_summary("failed", "graph_save_failed");
-      return std::unexpected(graph_saved.error());
-    }
-  }
   domain::IngestResult result{};
   result.authors = authors.size();
   result.works = imported_works_count;
   result.edges = prepared->edges.size();
   result.articles = prepared->articles.size();
-  auto processed = RunAndSaveAlgorithms(config_, communities_, prepared->edges,
-                                        prepared->topic_inputs, result);
-  if (!processed) {
-    log_summary("failed", "processing_failed");
-    return std::unexpected(processed.error());
+  const int leiden_threads = config_.pipeline_parallelism / 2;
+  const int bigclam_threads = config_.pipeline_parallelism - leiden_threads;
+  auto algorithms = RunAlgorithms(config_, prepared->edges,
+                                  prepared->topic_inputs, leiden_threads,
+                                  bigclam_threads, config_.show_timer_logs);
+  if (algorithms.leiden_error || algorithms.bigclam_error) {
+    log_summary("failed", "algorithm_failed");
+    return std::unexpected(algorithms.leiden_error
+                               ? *algorithms.leiden_error
+                               : *algorithms.bigclam_error);
   }
+  {
+    const schools::ScopedTimer publish_timer{"SnapshotPublish",
+                                             config_.show_timer_logs};
+    auto published = repository_.PublishSnapshot(
+        selection.release_date, config_.snapshot_download_percent, authors,
+        prepared->edges, prepared->articles,
+        prepared->links, algorithms.leiden, algorithms.leiden_topics,
+        algorithms.bigclam, algorithms.bigclam_topics);
+    if (!published) {
+      log_summary("failed", "publish_failed");
+      return std::unexpected(published.error());
+    }
+  }
+  result.communities = algorithms.leiden.size();
   log_summary(skipped_files == 0 && selection.files.size() ==
                                       selection.manifest_files
                   ? "success"
                   : "partial",
               "");
-  return processed;
+  return result;
 }
 
 Result<domain::IngestResult> IngestService::RunFromDatabase() {

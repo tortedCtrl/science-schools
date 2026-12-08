@@ -16,6 +16,7 @@ target_sources(
     openalex/snapshot_reader.cpp
     repository/author_repository.cpp
     repository/community_repository.cpp
+    repository/community_write.cpp
     repository/database.cpp
     repository/graph_repository.cpp
     repository/ingest_repository.cpp

@@ -3,7 +3,11 @@
 #include <spdlog/spdlog.h>
 
 #include <string>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
+#include <thread>
 
 #include "api/routes.hpp"
 #include "common/config.hpp"
@@ -39,37 +43,6 @@ int main() {
   spdlog::set_pattern("%Y-%m-%d %H:%M:%S.%e [%^%l%$] [t%t] %v");
   spdlog::info("Configuration: max_authors={}", config->ingest_max_authors);
 
-  std::optional<schools::openalex::SnapshotSelection> snapshot_selection;
-  if (config->ingestion_source == schools::IngestionSource::kSnapshot) {
-    const schools::ScopedTimer manifest_timer{"SnapshotManifest",
-                                               config->show_timer_logs};
-    auto selection = schools::openalex::FetchSnapshotWorksFiles(
-        config->snapshot_download_percent);
-    if (!selection) {
-      spdlog::error("{}", nlohmann::json({
-          {"event", "snapshot_manifest"},
-          {"status", "failed"},
-          {"reason", "manifest_fetch_failed"},
-      }).dump());
-      spdlog::error("{}", selection.error().message);
-      return 1;
-    }
-    spdlog::info("{}", nlohmann::json({
-        {"event", "snapshot_manifest"},
-        {"status", "success"},
-        {"release_date", selection->release_date},
-        {"manifest_files", selection->manifest_files},
-        {"manifest_bytes", selection->manifest_bytes},
-        {"selected_files", selection->files.size()},
-        {"selected_bytes", selection->selected_bytes},
-        {"download_percent", config->snapshot_download_percent},
-    }).dump());
-    for (const auto& file : selection->files) {
-      spdlog::debug("Selected snapshot file: {}", file.url);
-    }
-    snapshot_selection = std::move(*selection);
-  }
-
   spdlog::info("Connecting to PostgreSQL");
   schools::repository::Database database;
   auto opened = database.Open(config->db_connection, config->db_pool_size);
@@ -95,18 +68,17 @@ int main() {
   schools::service::IngestService ingest_service(
       *config, ingest_repository, community_repository, graph_repository,
       ingest_source);
-  const schools::Result<schools::domain::IngestResult> ingested = [&]() {
+  if (config->ingestion_source != schools::IngestionSource::kSnapshot) {
+    const schools::Result<schools::domain::IngestResult> ingested = [&]() {
     if (config->ingestion_source == schools::IngestionSource::kApi) {
       return ingest_service.Run();
     }
-    if (config->ingestion_source == schools::IngestionSource::kSnapshot) {
-      return ingest_service.RunSnapshot(*snapshot_selection);
-    }
     return ingest_service.RunFromDatabase();
-  }();
-  if (!ingested) {
-    spdlog::error("{}", ingested.error().message);
-    return 1;
+    }();
+    if (!ingested) {
+      spdlog::error("{}", ingested.error().message);
+      return 1;
+    }
   }
 
   httplib::Server server;
@@ -123,6 +95,44 @@ int main() {
         }
         SetCorsHeaders(response);
       });
+
+  std::jthread snapshot_worker;
+  if (config->ingestion_source == schools::IngestionSource::kSnapshot) {
+    snapshot_worker = std::jthread{[&](std::stop_token stop) {
+      std::condition_variable_any wakeup;
+      std::mutex mutex;
+      while (!stop.stop_requested()) {
+        {
+          const schools::ScopedTimer timer{"SnapshotManifest",
+                                           config->show_timer_logs};
+          auto selection = schools::openalex::FetchSnapshotWorksFiles(
+              config->snapshot_download_percent);
+          if (!selection) {
+            spdlog::error("Snapshot manifest check failed: {}",
+                          selection.error().message);
+          } else {
+            auto published = ingest_repository.GetPublishedSnapshotDate(
+                config->snapshot_download_percent);
+            if (!published) {
+              spdlog::error("Snapshot state check failed: {}",
+                            published.error().message);
+            } else if (*published != selection->release_date) {
+              spdlog::info("Importing OpenAlex snapshot {}",
+                           selection->release_date);
+              auto result = ingest_service.RunSnapshot(*selection);
+              if (!result) {
+                spdlog::error("Snapshot import failed: {}",
+                              result.error().message);
+              }
+            }
+          }
+        }
+        std::unique_lock lock{mutex};
+        wakeup.wait_for(lock, stop, std::chrono::hours{24},
+                        [] { return false; });
+      }
+    }};
+  }
 
   spdlog::info("Listening on {}:{}", config->backend_host,
                config->backend_port);

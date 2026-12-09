@@ -8,14 +8,16 @@ export interface UseHotkeysParams {
   drilldownCommunityIds: number[] | null;
   fullGraphDataNodeCount: number;
 
+  visibleCommunityIds: string[];
+
   switchAlgorithmMode: (mode: 'leiden' | 'bigclam') => void;
   backToCommunities: () => void;
   onEnterDrilldown: (ids: number[]) => void;
   onEscape: () => void;
+  selectAllCommunities: (ids: string[]) => void;
+  clearSelection: () => void;
 
-  // toggle вкладки левой панели: 'filters' | 'summary'
   toggleLeftTab: (tab: 'filters' | 'summary') => void;
-  // toggle правой панели
   toggleRightPanel: () => void;
 
   zoomIn: () => void;
@@ -30,10 +32,13 @@ export function useHotkeys(params: UseHotkeysParams) {
     drilldownActive,
     drilldownCommunityIds,
     fullGraphDataNodeCount,
+    visibleCommunityIds,
     switchAlgorithmMode,
     backToCommunities,
     onEnterDrilldown,
     onEscape,
+    selectAllCommunities,
+    clearSelection,
     toggleLeftTab,
     toggleRightPanel,
     zoomIn,
@@ -53,6 +58,7 @@ export function useHotkeys(params: UseHotkeysParams) {
       const editing =
         isEditable(target) || isEditable(document.activeElement);
 
+      // Esc работает всегда.
       if (e.key === 'Escape') {
         onEscape();
         return;
@@ -60,6 +66,23 @@ export function useHotkeys(params: UseHotkeysParams) {
 
       if (editing) return;
 
+      // a / A — выделить все сообщества (только BigCLAM).
+      // Shift+A — снять выделение (выбрать «ничего»).
+      if (
+        e.key === 'a' ||
+        e.key === 'A' ||
+        e.code === 'KeyA'
+      ) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          clearSelection();
+        } else if (algorithmMode === 'bigclam') {
+          selectAllCommunities(visibleCommunityIds);
+        }
+        return;
+      }
+
+      // Tab — переключить BigCLAM ↔ Leiden.
       if (e.key === 'Tab') {
         e.preventDefault();
         switchAlgorithmMode(
@@ -68,6 +91,7 @@ export function useHotkeys(params: UseHotkeysParams) {
         return;
       }
 
+      // + / - / 0 — зум.
       if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         zoomIn();
@@ -84,6 +108,7 @@ export function useHotkeys(params: UseHotkeysParams) {
         return;
       }
 
+      // Enter — дриллдаун по выделенным.
       if (e.key === 'Enter') {
         if (algorithmMode !== 'bigclam') return;
         const ids: number[] = [];
@@ -99,6 +124,7 @@ export function useHotkeys(params: UseHotkeysParams) {
         return;
       }
 
+      // Backspace — назад к сообществам.
       if (e.key === 'Backspace') {
         if (drilldownActive || (drilldownCommunityIds?.length ?? 0) > 0) {
           e.preventDefault();
@@ -107,22 +133,43 @@ export function useHotkeys(params: UseHotkeysParams) {
         return;
       }
 
-      // 1 / s — toggle поиска (левая панель, вкладка «Фильтры»).
-      if (e.key === '1' || e.key === 's' || e.key === 'S') {
+      // 1 / s — toggle поиска.
+      if (
+        e.key === '1' ||
+        e.code === 'Digit1' ||
+        e.code === 'Numpad1' ||
+        e.key === 's' ||
+        e.key === 'S' ||
+        e.code === 'KeyS'
+      ) {
         e.preventDefault();
         toggleLeftTab('filters');
         return;
       }
 
       // 2 / i — toggle правой шторки.
-      if (e.key === '2' || e.key === 'i' || e.key === 'I') {
+      if (
+        e.key === '2' ||
+        e.code === 'Digit2' ||
+        e.code === 'Numpad2' ||
+        e.key === 'i' ||
+        e.key === 'I' ||
+        e.code === 'KeyI'
+      ) {
         e.preventDefault();
         toggleRightPanel();
         return;
       }
 
-      // 3 / r — toggle сводки ИИ (левая панель, вкладка «Сводка ИИ»).
-      if (e.key === '3' || e.key === 'r' || e.key === 'R') {
+      // 3 / r — toggle сводки ИИ.
+      if (
+        e.key === '3' ||
+        e.code === 'Digit3' ||
+        e.code === 'Numpad3' ||
+        e.key === 'r' ||
+        e.key === 'R' ||
+        e.code === 'KeyR'
+      ) {
         e.preventDefault();
         toggleLeftTab('summary');
         return;
@@ -139,10 +186,13 @@ export function useHotkeys(params: UseHotkeysParams) {
     drilldownActive,
     drilldownCommunityIds,
     fullGraphDataNodeCount,
+    visibleCommunityIds,
     switchAlgorithmMode,
     backToCommunities,
     onEnterDrilldown,
     onEscape,
+    selectAllCommunities,
+    clearSelection,
     toggleLeftTab,
     toggleRightPanel,
     zoomIn,

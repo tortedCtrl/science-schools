@@ -284,6 +284,14 @@ export default function App() {
 
   const displayLimited = limited;
 
+  const visibleCommunityIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const n of displayLimited.data.nodes) {
+      if (String(n.id).startsWith('community-')) ids.push(String(n.id));
+    }
+    return ids;
+  }, [displayLimited.data.nodes]);
+
   useEffect(() => {
     if (!displayLimited.truncated) return;
     const timer = window.setTimeout(() => {
@@ -627,8 +635,6 @@ export default function App() {
     }
   };
 
-  // Один обработчик для язычков левой панели и для горячих клавиш:
-  // если открыто на этой вкладке — закрыть; иначе открыть на этой.
   const handleLeftTabClick = useCallback(
     (tab: LeftTab) => {
       if (leftOpen && leftTab === tab) {
@@ -704,16 +710,27 @@ export default function App() {
     setRightOpen((v) => !v);
   }, []);
 
+  const selectAllCommunities = useCallback((ids: string[]) => {
+    setHighlightedNodeIds(new Set(ids));
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setHighlightedNodeIds(new Set());
+  }, []);
+
   useHotkeys({
     algorithmMode,
     highlightedNodeIds,
     drilldownActive,
     drilldownCommunityIds,
     fullGraphDataNodeCount: fullGraphData.nodes.length,
+    visibleCommunityIds,
     switchAlgorithmMode,
     backToCommunities,
     onEnterDrilldown,
     onEscape,
+    selectAllCommunities,
+    clearSelection,
     toggleLeftTab: handleLeftTabClick,
     toggleRightPanel,
     zoomIn,

@@ -272,7 +272,9 @@ Result<PreparedGraph> PrepareGraph(
                             .title = work.title,
                             .year = work.year,
                             .topics = work.topics};
-    domain::ArticleTopicInput topic_input{.article = article};
+    domain::ArticleTopicInput topic_input{
+        .article = article,
+        .author_ids = {}};
     for (const std::string& author_id : work.author_ids) {
       const auto it = dense_ids.find(author_id);
       if (it == dense_ids.end()) {

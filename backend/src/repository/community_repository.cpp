@@ -236,6 +236,7 @@ CommunityRepository::ListClustersByTopic(
               .member_count = row.get<std::int64_t>(1),
               .topic_weight = row.get<double>(2),
               .topic_article_count = row.get<std::int32_t>(3),
+              .authors = {},
           });
 
       result.first->second.authors.push_back({

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 
 #include "common/error.hpp"
 #include "domain/models.hpp"
@@ -22,6 +25,19 @@ class IngestRepository {
                    std::span<const domain::Edge> edges,
                    std::span<const domain::Article> articles,
                    std::span<const domain::AuthorArticle> links);
+
+  Result<std::optional<std::string>> GetPublishedSnapshotDate(
+      double download_percent);
+  Status PublishSnapshot(
+      std::string_view release_date, double download_percent,
+      std::span<const domain::Author> authors,
+      std::span<const domain::Edge> edges,
+      std::span<const domain::Article> articles,
+      std::span<const domain::AuthorArticle> links,
+      std::span<const domain::Membership> leiden,
+      std::span<const domain::CommunityTopic> leiden_topics,
+      std::span<const domain::Membership> bigclam,
+      std::span<const domain::CommunityTopic> bigclam_topics);
 
  private:
   Database& database_;

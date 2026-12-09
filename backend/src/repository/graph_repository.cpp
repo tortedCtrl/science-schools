@@ -81,6 +81,8 @@ Result<domain::GraphData> GraphRepository::GetGraph(
 
   soci::session& sql = **session;
   try {
+    soci::transaction transaction(sql);
+    sql << "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
     const std::string algorithm_name{algorithm};
     const std::string community_join =
         algorithm == "leiden"
@@ -135,6 +137,7 @@ Result<domain::GraphData> GraphRepository::GetGraph(
     for (const soci::row& row : edges) {
       graph.links.push_back(ReadEdge(row));
     }
+    transaction.commit();
     return graph;
   } catch (const std::exception& error) {
     return MakeError(Errc::kDatabase, "load graph: {}", error.what());

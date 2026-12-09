@@ -102,6 +102,9 @@ export default function App() {
   const [leftTab, setLeftTab] = useState<LeftTab>('filters');
   const [toast, setToast] = useState<Toast>(null);
   const toastTimerRef = useRef<number | null>(null);
+  // Флаг: applyFiltersAndSearch сам загружает Leiden и применяет поиск;
+  // useEffect загрузки режима должен пропустить загрузку Leiden.
+  const pendingSearchRef = useRef(false);
 
   const selectedCommunityId =
     typeof selectedNode?.community_id === 'number'
@@ -190,9 +193,26 @@ export default function App() {
     }
   }, [fetchLeidenData]);
 
+  const switchAlgorithmMode = useCallback((mode: AlgorithmMode) => {
+    setAlgorithmMode((prev) => {
+      if (prev === mode) return prev;
+      setTopicNeighborhood(null);
+      setTopicNeighborhoodMemberships(null);
+      setSelectedNode(null);
+      setHighlightedNodeIds(new Set());
+      setMainSearchNodeId(null);
+      return mode;
+    });
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
     async function loadMode() {
+      // applyFiltersAndSearch уже грузит Leiden и применяет поиск — пропускаем.
+      if (algorithmMode === 'leiden' && pendingSearchRef.current) {
+        return;
+      }
+
       setLoading(true);
       setGraphStatus('loading');
       setTopicNeighborhood(null);
@@ -395,65 +415,93 @@ export default function App() {
     };
   }, [fetchCommunityTopics, communityTopicsRequestKey, selectedCommunityId]);
 
+  const runSearch = useCallback(
+    (full: GraphData, query: string, depth: number) => {
+      const baseLinks = full.links.filter((link) => !link.isHidden);
+
+      if (!query.trim()) {
+        setGraphData({ nodes: full.nodes, links: baseLinks });
+        setMainSearchNodeId(null);
+        setHighlightedNodeIds(new Set());
+        return;
+      }
+
+      const targetNode = full.nodes.find(
+        (n) =>
+          String(n.name).toLowerCase().includes(query.toLowerCase()) ||
+          String(n.id) === query
+      );
+      if (!targetNode) {
+        setGraphData({ nodes: [], links: [] });
+        setSelectedNode(null);
+        setMainSearchNodeId(null);
+        setHighlightedNodeIds(new Set());
+        return;
+      }
+
+      setSelectedNode(targetNode);
+      setMainSearchNodeId(String(targetNode.id));
+      const visited = new Set<string>([String(targetNode.id)]);
+      let current = new Set<string>([String(targetNode.id)]);
+      for (let d = 0; d < depth; d++) {
+        const next = new Set<string>();
+        baseLinks.forEach((link) => {
+          const s = getLinkId(link.source);
+          const t = getLinkId(link.target);
+          if (current.has(s) && !visited.has(t)) {
+            visited.add(t);
+            next.add(t);
+          }
+          if (current.has(t) && !visited.has(s)) {
+            visited.add(s);
+            next.add(s);
+          }
+        });
+        if (!next.size) break;
+        current = next;
+      }
+      const filteredLinks = baseLinks.filter((link) => {
+        const s = getLinkId(link.source);
+        const t = getLinkId(link.target);
+        return visited.has(s) && visited.has(t);
+      });
+      const filteredNodes = full.nodes.filter((n) => visited.has(String(n.id)));
+      setGraphData({ nodes: filteredNodes, links: filteredLinks });
+      setHighlightedNodeIds(new Set([String(targetNode.id)]));
+    },
+    []
+  );
+
+  // BigCLAM + имя: одним действием переключаемся в Leiden, грузим его
+  // и сразу применяем поиск (без промежуточного «полного» Leiden).
   const applyFiltersAndSearch = useCallback(async () => {
     setTopicNeighborhood(null);
     setTopicNeighborhoodMemberships(null);
 
     if (algorithmMode === 'bigclam') {
+      if (!searchName.trim()) return;
+
+      pendingSearchRef.current = true;
+      switchAlgorithmMode('leiden');
+      try {
+        const full = await reloadLeidenGraph();
+        runSearch(full, searchName, searchDepth);
+      } finally {
+        pendingSearchRef.current = false;
+      }
       return;
     }
 
     const full = await reloadLeidenGraph();
-    const baseLinks = full.links.filter((link) => !link.isHidden);
-
-    if (!searchName.trim()) {
-      setGraphData({ nodes: full.nodes, links: baseLinks });
-      setMainSearchNodeId(null);
-      setHighlightedNodeIds(new Set());
-      return;
-    }
-
-    const targetNode = full.nodes.find(
-      (n) =>
-        String(n.name).toLowerCase().includes(searchName.toLowerCase()) ||
-        String(n.id) === searchName
-    );
-    if (!targetNode) {
-      setGraphData({ nodes: [], links: [] });
-      setSelectedNode(null);
-      return;
-    }
-
-    setSelectedNode(targetNode);
-    setMainSearchNodeId(String(targetNode.id));
-    const visited = new Set<string>([String(targetNode.id)]);
-    let current = new Set<string>([String(targetNode.id)]);
-    for (let depth = 0; depth < searchDepth; depth++) {
-      const next = new Set<string>();
-      baseLinks.forEach((link) => {
-        const s = getLinkId(link.source);
-        const t = getLinkId(link.target);
-        if (current.has(s) && !visited.has(t)) {
-          visited.add(t);
-          next.add(t);
-        }
-        if (current.has(t) && !visited.has(s)) {
-          visited.add(s);
-          next.add(s);
-        }
-      });
-      if (!next.size) break;
-      current = next;
-    }
-    const filteredLinks = baseLinks.filter((link) => {
-      const s = getLinkId(link.source);
-      const t = getLinkId(link.target);
-      return visited.has(s) && visited.has(t);
-    });
-    const filteredNodes = full.nodes.filter((n) => visited.has(String(n.id)));
-    setGraphData({ nodes: filteredNodes, links: filteredLinks });
-    setHighlightedNodeIds(new Set([String(targetNode.id)]));
-  }, [algorithmMode, reloadLeidenGraph, searchName, searchDepth]);
+    runSearch(full, searchName, searchDepth);
+  }, [
+    algorithmMode,
+    searchName,
+    searchDepth,
+    reloadLeidenGraph,
+    runSearch,
+    switchAlgorithmMode,
+  ]);
 
   const handleTopicAuthorChoose = async (authorId: number) => {
     const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
@@ -495,18 +543,6 @@ export default function App() {
       setLoading(false);
     }
   };
-
-  const switchAlgorithmMode = useCallback((mode: AlgorithmMode) => {
-    setAlgorithmMode((prev) => {
-      if (prev === mode) return prev;
-      setTopicNeighborhood(null);
-      setTopicNeighborhoodMemberships(null);
-      setSelectedNode(null);
-      setHighlightedNodeIds(new Set());
-      setMainSearchNodeId(null);
-      return mode;
-    });
-  }, []);
 
   const toggleCommunityHighlight = (node: GraphNode) => {
     if (!node?.id) return;

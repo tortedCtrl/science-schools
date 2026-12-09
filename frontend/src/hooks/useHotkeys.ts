@@ -16,6 +16,7 @@ export interface UseHotkeysParams {
   onEscape: () => void;
   selectAllCommunities: (ids: string[]) => void;
   clearSelection: () => void;
+  onDownload: () => void;
 
   toggleLeftTab: (tab: 'filters' | 'summary') => void;
   toggleRightPanel: () => void;
@@ -39,6 +40,7 @@ export function useHotkeys(params: UseHotkeysParams) {
     onEscape,
     selectAllCommunities,
     clearSelection,
+    onDownload,
     toggleLeftTab,
     toggleRightPanel,
     zoomIn,
@@ -68,11 +70,7 @@ export function useHotkeys(params: UseHotkeysParams) {
 
       // a / A — выделить все сообщества (только BigCLAM).
       // Shift+A — снять выделение (выбрать «ничего»).
-      if (
-        e.key === 'a' ||
-        e.key === 'A' ||
-        e.code === 'KeyA'
-      ) {
+      if (e.key === 'a' || e.key === 'A' || e.code === 'KeyA') {
         e.preventDefault();
         if (e.shiftKey) {
           clearSelection();
@@ -133,14 +131,24 @@ export function useHotkeys(params: UseHotkeysParams) {
         return;
       }
 
-      // 1 / s — toggle поиска.
+      // Shift+S — скачать JSON.
       if (
+        (e.key === 's' || e.key === 'S' || e.code === 'KeyS') &&
+        e.shiftKey
+      ) {
+        e.preventDefault();
+        onDownload();
+        return;
+      }
+
+      // f / 1 — toggle поиска (левая панель, вкладка «Фильтры»).
+      if (
+        e.key === 'f' ||
+        e.key === 'F' ||
+        e.code === 'KeyF' ||
         e.key === '1' ||
         e.code === 'Digit1' ||
-        e.code === 'Numpad1' ||
-        e.key === 's' ||
-        e.key === 'S' ||
-        e.code === 'KeyS'
+        e.code === 'Numpad1'
       ) {
         e.preventDefault();
         toggleLeftTab('filters');
@@ -193,6 +201,7 @@ export function useHotkeys(params: UseHotkeysParams) {
     onEscape,
     selectAllCommunities,
     clearSelection,
+    onDownload,
     toggleLeftTab,
     toggleRightPanel,
     zoomIn,

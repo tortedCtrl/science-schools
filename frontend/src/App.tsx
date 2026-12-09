@@ -472,8 +472,6 @@ export default function App() {
     []
   );
 
-  // BigCLAM + имя: одним действием переключаемся в Leiden, грузим его
-  // и сразу применяем поиск (без промежуточного «полного» Leiden).
   const applyFiltersAndSearch = useCallback(async () => {
     setTopicNeighborhood(null);
     setTopicNeighborhoodMemberships(null);
@@ -649,7 +647,8 @@ export default function App() {
     setMainSearchNodeId(null);
   }, []);
 
-  const downloadGraph = async () => {
+  // downloadGraph объявлен до useHotkeys, чтобы не было «used before declaration».
+  const downloadGraph = useCallback(async () => {
     try {
       const source = lastFullJsonRef.current ?? limited.data;
       const graphFile = new Blob(
@@ -669,7 +668,7 @@ export default function App() {
       console.error('Graph download API error:', error);
       showToast('Не удалось скачать JSON графа с сервера.');
     }
-  };
+  }, [algorithmMode, displayedMemberships, limited.data, showToast]);
 
   const handleLeftTabClick = useCallback(
     (tab: LeftTab) => {
@@ -767,6 +766,7 @@ export default function App() {
     onEscape,
     selectAllCommunities,
     clearSelection,
+    onDownload: downloadGraph,
     toggleLeftTab: handleLeftTabClick,
     toggleRightPanel,
     zoomIn,

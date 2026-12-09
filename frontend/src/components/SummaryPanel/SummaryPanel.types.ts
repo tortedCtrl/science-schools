@@ -5,7 +5,6 @@ export type LeftTab = 'filters' | 'summary';
 
 export interface SummaryPanelProps {
   open: boolean;
-  onToggle: () => void;
   algorithm: AlgorithmMode;
   graphData: GraphData;
   memberships: ReadonlyMap<string, number[]>;
@@ -18,8 +17,8 @@ export interface SummaryPanelProps {
   setSearchName: (v: string) => void;
   searchDepth: number;
   setSearchDepth: (v: number) => void;
-  vCap: number | '';
-  setVCap: (v: number | '') => void;
+  vCap: number;
+  setVCap: (v: number) => void;
   onApply: () => void;
   loading: boolean;
   onTopicAuthorChoose: (authorId: number) => void;

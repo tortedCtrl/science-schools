@@ -852,3 +852,30 @@
     font-size: 12px;
   }
 }
+
+/* Широкая кнопка «Назад» в тулбаре правой шторки */
+.icon-btn--wide {
+  width: auto;
+  padding: 0 14px;
+  gap: 8px;
+}
+
+.icon-btn-label {
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* В тулбаре две кнопки занимают почти всю ширину */
+.info-toolbar {
+  display: flex;
+  gap: 10px;
+  justify-content: stretch;
+  margin-bottom: 12px;
+}
+.info-toolbar .icon-btn {
+  flex: 1 1 auto;
+}
+.info-toolbar .icon-btn:not(.icon-btn--wide) {
+  flex: 0 0 auto;
+}

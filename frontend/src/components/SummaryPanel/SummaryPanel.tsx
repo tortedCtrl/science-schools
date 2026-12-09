@@ -2,18 +2,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useGenerateSummary } from '../../hooks/backend';
 import { serializeGraphData } from '../../utils/graph';
+import { MAX_DISPLAYED_NODES } from '../../constants';
 import { TopicExplorer } from '../TopicExplorer/TopicExplorer';
 import type { SummaryPanelProps } from './SummaryPanel.types';
 
 const iconSearch = (
-  <svg className="handle-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg
+    className="handle-icon"
+    viewBox="0 0 24 24"
+    width="20"
+    height="20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
     <circle cx="11" cy="11" r="7" />
     <line x1="21" y1="21" x2="16.65" y2="16.65" />
   </svg>
 );
 
 const iconDocument = (
-  <svg className="handle-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg
+    className="handle-icon"
+    viewBox="0 0 24 24"
+    width="20"
+    height="20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
     <polyline points="14 2 14 8 20 8" />
     <line x1="8" y1="13" x2="16" y2="13" />
@@ -23,7 +44,6 @@ const iconDocument = (
 
 export function SummaryPanel({
   open,
-  onToggle,
   algorithm,
   graphData,
   memberships,
@@ -45,7 +65,12 @@ export function SummaryPanel({
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
 
-  useEffect(() => () => { requestIdRef.current += 1; }, []);
+  useEffect(
+    () => () => {
+      requestIdRef.current += 1;
+    },
+    []
+  );
 
   const requestSummary = useCallback(async () => {
     const requestId = ++requestIdRef.current;
@@ -73,7 +98,6 @@ export function SummaryPanel({
     }
   }, [generateSummary, graphData, algorithm, memberships]);
 
-  // Авто-запуск сводки при открытии вкладки «Сводка ИИ».
   useEffect(() => {
     if (!open || activeTab !== 'summary') return;
     requestSummary();
@@ -87,8 +111,16 @@ export function SummaryPanel({
           open && activeTab === 'filters' ? 'active' : ''
         }`}
         onClick={() => onSelectTab('filters')}
-        title={open && activeTab === 'filters' ? 'Свернуть панель' : 'Поиск и фильтры'}
-        aria-label={open && activeTab === 'filters' ? 'Свернуть панель' : 'Поиск и фильтры'}
+        title={
+          open && activeTab === 'filters'
+            ? 'Свернуть панель'
+            : 'Поиск и фильтры'
+        }
+        aria-label={
+          open && activeTab === 'filters'
+            ? 'Свернуть панель'
+            : 'Поиск и фильтры'
+        }
         aria-pressed={open && activeTab === 'filters'}
       >
         {iconSearch}
@@ -99,8 +131,14 @@ export function SummaryPanel({
           open && activeTab === 'summary' ? 'active' : ''
         }`}
         onClick={() => onSelectTab('summary')}
-        title={open && activeTab === 'summary' ? 'Свернуть панель' : 'Сводка ИИ'}
-        aria-label={open && activeTab === 'summary' ? 'Свернуть панель' : 'Сводка ИИ'}
+        title={
+          open && activeTab === 'summary'
+            ? 'Свернуть панель'
+            : 'Сводка ИИ'
+        }
+        aria-label={
+          open && activeTab === 'summary' ? 'Свернуть панель' : 'Сводка ИИ'
+        }
         aria-pressed={open && activeTab === 'summary'}
       >
         {iconDocument}
@@ -133,31 +171,24 @@ export function SummaryPanel({
             </div>
 
             <div className="form-group">
-              <label>Макс. вершин на экране:</label>
-              <div className="vcap-row">
-                <input
-                  type="range"
-                  min={1}
-                  max={128}
-                  value={vCap === '' ? 128 : vCap}
-                  onChange={(e) => setVCap(Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className="vcap-number"
-                  min={1}
-                  value={vCap}
-                  onChange={(e) =>
-                    setVCap(e.target.value === '' ? '' : Number(e.target.value))
-                  }
-                  placeholder="∞"
-                />
-              </div>
+              <label>
+                Макс. вершин на экране: {vCap}
+              </label>
+              <input
+                type="range"
+                min={1}
+                max={MAX_DISPLAYED_NODES}
+                value={vCap}
+                onChange={(e) => setVCap(Number(e.target.value))}
+              />
             </div>
 
             <div className="panel-section">
               <h3>Дополнительные фильтры</h3>
-              <TopicExplorer algorithm={algorithm} onAuthorChoose={onTopicAuthorChoose} />
+              <TopicExplorer
+                algorithm={algorithm}
+                onAuthorChoose={onTopicAuthorChoose}
+              />
             </div>
 
             <div className="panel-actions">
@@ -178,7 +209,9 @@ export function SummaryPanel({
             <h2>Сводка ИИ</h2>
             <textarea
               className="summary-output"
-              value={summaryLoading ? 'Формирую сводку…' : summaryError ?? summary}
+              value={
+                summaryLoading ? 'Формирую сводку…' : summaryError ?? summary
+              }
               placeholder="Здесь появится сводка по текущему графу."
               readOnly
               aria-label="Текст сводки"

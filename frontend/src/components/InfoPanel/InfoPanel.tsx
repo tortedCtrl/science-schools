@@ -24,6 +24,13 @@ export function InfoPanel({
     </svg>
   );
 
+  const iconBack = (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="19" y1="12" x2="5" y2="12" />
+      <polyline points="12 19 5 12 12 5" />
+    </svg>
+  );
+
   return (
     <aside className={`sidebar info-panel ${rightOpen ? 'open' : 'closed'}`}>
       <button
@@ -40,8 +47,21 @@ export function InfoPanel({
         </svg>
       </button>
 
+      {/* Рейл при свёрнутой шторке: «Назад» над «Скачать». */}
       {!rightOpen && (
         <div className="rail-buttons" role="toolbar" aria-label="Быстрые действия">
+          {backToCommunitiesVisible && (
+            <button
+              type="button"
+              className="rail-btn"
+              onClick={onBackToCommunities}
+              title="Назад к сообществам"
+              aria-label="Назад к сообществам"
+            >
+              {iconBack}
+              <span className="rail-btn-label">Назад</span>
+            </button>
+          )}
           <button
             type="button"
             className="rail-btn"
@@ -58,6 +78,18 @@ export function InfoPanel({
 
       <div className="sidebar-content">
         <div className="info-toolbar">
+          {backToCommunitiesVisible && (
+            <button
+              type="button"
+              className="icon-btn icon-btn--wide"
+              onClick={onBackToCommunities}
+              title="Назад к сообществам"
+              aria-label="Назад к сообществам"
+            >
+              {iconBack}
+              <span className="icon-btn-label">Назад к сообществам</span>
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -69,12 +101,6 @@ export function InfoPanel({
             {iconDownload}
           </button>
         </div>
-
-        {backToCommunitiesVisible && (
-          <button type="button" className="btn-back" onClick={onBackToCommunities}>
-            ← Назад к сообществам
-          </button>
-        )}
 
         <h2>Информация</h2>
         {selectedNode ? (

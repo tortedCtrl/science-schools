@@ -1,7 +1,12 @@
+#include <unistd.h>
+
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <set>
 #include <span>
@@ -13,6 +18,7 @@
 #include "common/config.hpp"
 #include "common/error.hpp"
 #include "domain/models.hpp"
+#include "openalex/snapshot_manifest.hpp"
 #include "service/ingest_service.hpp"
 
 namespace {
@@ -49,6 +55,12 @@ struct FakeIngestRepository {
   std::vector<Edge> edges;
   std::vector<Article> articles;
   std::vector<AuthorArticle> links;
+  std::string release_date;
+  double download_percent{0.0};
+  std::vector<Membership> snapshot_leiden;
+  std::vector<Membership> snapshot_bigclam;
+  std::vector<CommunityTopic> snapshot_leiden_topics;
+  std::vector<CommunityTopic> snapshot_bigclam_topics;
 
   Status ClearImportData() {
     calls.emplace_back("clear");
@@ -65,6 +77,53 @@ struct FakeIngestRepository {
     links.assign(input_links.begin(), input_links.end());
     return save_result;
   }
+  Status PublishSnapshot(std::string_view input_release_date,
+                         double input_percent,
+                         std::span<const Author> input_authors,
+                         std::span<const Edge> input_edges,
+                         std::span<const Article> input_articles,
+                         std::span<const AuthorArticle> input_links,
+                         std::span<const Membership> leiden,
+                         std::span<const CommunityTopic> leiden_topics,
+                         std::span<const Membership> bigclam,
+                         std::span<const CommunityTopic> bigclam_topics) {
+    calls.emplace_back("publish_snapshot");
+    release_date = input_release_date;
+    download_percent = input_percent;
+    authors.assign(input_authors.begin(), input_authors.end());
+    edges.assign(input_edges.begin(), input_edges.end());
+    articles.assign(input_articles.begin(), input_articles.end());
+    links.assign(input_links.begin(), input_links.end());
+    snapshot_leiden.assign(leiden.begin(), leiden.end());
+    snapshot_bigclam.assign(bigclam.begin(), bigclam.end());
+    snapshot_leiden_topics.assign(leiden_topics.begin(), leiden_topics.end());
+    snapshot_bigclam_topics.assign(bigclam_topics.begin(),
+                                   bigclam_topics.end());
+    return save_result;
+  }
+};
+
+struct LocalSnapshotFile {
+  explicit LocalSnapshotFile(std::string_view contents) {
+    static std::atomic<unsigned int> next_file{0};
+    path = std::filesystem::temp_directory_path() /
+           ("science-snapshot-test-" + std::to_string(getpid()) + "-" +
+            std::to_string(next_file.fetch_add(1)) + ".jsonl");
+    std::ofstream output{path};
+    output << contents;
+    REQUIRE(output.good());
+  }
+
+  LocalSnapshotFile(const LocalSnapshotFile&) = delete;
+  LocalSnapshotFile& operator=(const LocalSnapshotFile&) = delete;
+  ~LocalSnapshotFile() {
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+  }
+
+  std::string Url() const { return "file://" + path.string(); }
+
+  std::filesystem::path path;
 };
 
 struct FakeGraphRepository {
@@ -473,6 +532,54 @@ TEST_CASE(
                                                   "load_works", "save_graph",
                                                   "save_leiden"});
   CHECK(fixture.communities.bigclam_memberships.empty());
+}
+
+TEST_CASE(
+    "snapshot ingest publishes the prepared graph and both results once") {
+  const LocalSnapshotFile file{
+      R"json({"id":"W1","title":"Shared work","publication_year":2025,"authorships":[{"author":{"id":"A1","display_name":"Anna"}},{"author":{"id":"A2","display_name":"Boris"}},{"author":{"id":"A3","display_name":"Clara"}}],"topics":[{"id":"T1","display_name":"Vision","score":0.8}]})json"};
+  schools::openalex::SnapshotSelection selection{};
+  selection.release_date = "2026-10-14";
+  selection.files.push_back({.url = file.Url(), .content_length = 1});
+  selection.manifest_files = 1;
+
+  Fixture fixture;
+  fixture.config.snapshot_download_percent = 0.1;
+  auto service = fixture.Service();
+  const auto result = service.RunSnapshot(selection);
+
+  REQUIRE(result.has_value());
+  CHECK(result->authors == 3);
+  CHECK(result->works == 1);
+  CHECK(result->edges == 3);
+  CHECK(fixture.calls == std::vector<std::string>{"publish_snapshot"});
+  CHECK(fixture.repository.release_date == selection.release_date);
+  CHECK(fixture.repository.download_percent == Catch::Approx(0.1));
+  REQUIRE(fixture.repository.authors.size() == 3);
+  REQUIRE(fixture.repository.edges.size() == 3);
+  REQUIRE(fixture.repository.articles.size() == 1);
+  CHECK(fixture.repository.articles[0].openalex_id == "W1");
+  CHECK(fixture.repository.links.size() == 3);
+  CHECK_FALSE(fixture.repository.snapshot_leiden.empty());
+  CHECK_FALSE(fixture.repository.snapshot_bigclam.empty());
+  CHECK_FALSE(fixture.repository.snapshot_leiden_topics.empty());
+  CHECK_FALSE(fixture.repository.snapshot_bigclam_topics.empty());
+}
+
+TEST_CASE("incomplete snapshot download never publishes partial data") {
+  const LocalSnapshotFile invalid{"not JSON\n"};
+  schools::openalex::SnapshotSelection selection{};
+  selection.release_date = "2026-10-14";
+  selection.files.push_back({.url = invalid.Url(), .content_length = 1});
+  selection.manifest_files = 1;
+
+  Fixture fixture;
+  auto service = fixture.Service();
+  const auto result = service.RunSnapshot(selection);
+
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error().code == Errc::kUnavailable);
+  CHECK(fixture.calls.empty());
 }
 
 }  // namespace

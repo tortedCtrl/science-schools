@@ -199,6 +199,45 @@ TEST_CASE("empty PostgreSQL repositories return empty results",
   CHECK(!card->has_value());
 }
 
+TEST_CASE("snapshot publication replaces graph and both algorithms atomically",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Seed();
+  const std::vector<Membership> old_memberships{
+      {.author_id = 0, .community_id = 7}};
+  RequireSuccess(fixture.communities.SaveLeidenResults(old_memberships, {}));
+  RequireSuccess(fixture.communities.SaveBigClamResults(old_memberships, {}));
+
+  const std::vector<Author> replacement{
+      {.openalex_id = "A0", .name = "New author", .institution_name = ""}};
+  const std::vector<Membership> new_memberships{
+      {.author_id = 0, .community_id = 3}};
+  const std::vector<AuthorArticle> invalid_links{
+      {.author_id = 0, .article_id = "missing"}};
+  const auto failed = fixture.ingest.PublishSnapshot(
+      "2026-10-14", 0.1, replacement, {}, {}, invalid_links, new_memberships,
+      {}, new_memberships, {});
+  CHECK_FALSE(failed.has_value());
+  CHECK(fixture.Count("authors") == 3);
+  CHECK(fixture.Count("clustering_runs") == 2);
+  auto date = fixture.ingest.GetPublishedSnapshotDate(0.1);
+  RequireSuccess(date);
+  CHECK_FALSE(date->has_value());
+
+  RequireSuccess(fixture.ingest.PublishSnapshot("2026-10-14", 0.1, replacement,
+                                                {}, {}, {}, new_memberships, {},
+                                                new_memberships, {}));
+  CHECK(fixture.Count("authors") == 1);
+  CHECK(fixture.Count("clustering_runs") == 2);
+  CHECK(fixture.Count("author_communities") == 2);
+  date = fixture.ingest.GetPublishedSnapshotDate(0.1);
+  RequireSuccess(date);
+  CHECK(*date == std::optional<std::string>{"2026-10-14"});
+  auto other_percent = fixture.ingest.GetPublishedSnapshotDate(0.2);
+  RequireSuccess(other_percent);
+  CHECK_FALSE(other_percent->has_value());
+}
+
 TEST_CASE("PostgreSQL graph round trip preserves authors weights and articles",
           "[integration]") {
   Fixture fixture;

@@ -88,6 +88,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
+          -DBUILD_TESTING=OFF
           -DVCPKG_INSTALLED_DIR=${{ github.workspace }}/backend/build/vcpkg_installed
 
       - name: Save vcpkg packages
@@ -105,8 +106,120 @@ jobs:
         run: |
           set -euo pipefail
           # Clang 20 calls its C++26 draft language mode c++2c.
-          find backend/src backend/apps -type f -name '*.cpp' -print0 | \
+          find backend/src backend/main.cpp -type f -name '*.cpp' \
+            ! -path 'backend/src/graph_engine/snap_bigclam_bridge.cpp' -print0 | \
             xargs -0 -r -n 1 -P "$(nproc)" clang-tidy-20 \
             --warnings-as-errors='*' \
             --extra-arg=-std=c++2c \
             -p backend/build
+          clang-tidy-20 \
+            --warnings-as-errors='*' \
+            -p backend/build \
+            backend/src/graph_engine/snap_bigclam_bridge.cpp
+
+  tests:
+    name: Backend ${{ matrix.suite }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: unit
+            build_unit: "ON"
+            build_integration: "OFF"
+            postgres_image: ""
+          - suite: integration
+            build_unit: "OFF"
+            build_integration: "ON"
+            postgres_image: postgres:16-bookworm
+    container:
+      image: gcc:15.1-bookworm
+    services:
+      postgres:
+        image: ${{ matrix.postgres_image }}
+        env:
+          POSTGRES_DB: science_schools_test
+          POSTGRES_USER: science_test
+          POSTGRES_PASSWORD: test_password
+        options: >-
+          --health-cmd "pg_isready -U science_test -d science_schools_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VCPKG_ROOT: /opt/vcpkg
+      VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      OMP_NUM_THREADS: "1"
+      SCIENCE_TEST_DATABASE: ${{ matrix.suite == 'integration' && 'host=postgres port=5432 dbname=science_schools_test user=science_test password=test_password connect_timeout=10' || '' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "deb http://deb.debian.org/debian bookworm-backports main" \
+            > /etc/apt/sources.list.d/bookworm-backports.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            cmake/bookworm-backports \
+            curl \
+            git \
+            ninja-build \
+            pkg-config \
+            tar \
+            unzip \
+            zip \
+            python3 \
+            bison \
+            flex
+
+      - name: Set up vcpkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: backend/build/vcpkg_installed
+          key: ${{ runner.os }}-gcc-15-vcpkg-${{ hashFiles('backend/vcpkg.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gcc-15-vcpkg-
+
+      - name: Configure tests
+        run: >-
+          cmake -S backend -B backend/build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=gcc
+          -DCMAKE_CXX_COMPILER=g++
+          -DBUILD_TESTING=ON
+          -DBUILD_UNIT_TESTS=${{ matrix.build_unit }}
+          -DBUILD_INTEGRATION_TESTS=${{ matrix.build_integration }}
+          -DVCPKG_INSTALLED_DIR=${{ github.workspace }}/backend/build/vcpkg_installed
+
+      - name: Build tests
+        run: cmake --build backend/build --parallel 2
+
+      - name: Run tests
+        run: >-
+          ctest --test-dir backend/build
+          -L "^${{ matrix.suite }}$"
+          --output-on-failure --no-tests=error --timeout 120
+          --output-junit "${{ github.workspace }}/backend/build/test-results.xml"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ matrix.suite }}-test-results
+          path: |
+            backend/build/test-results.xml
+            backend/build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

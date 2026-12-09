@@ -203,6 +203,13 @@ constexpr auto kStatements = std::to_array<std::string_view>({
       )
     )sql",
     R"sql(
+      CREATE TABLE IF NOT EXISTS snapshot_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        release_date TEXT NOT NULL,
+        download_percent DOUBLE PRECISION NOT NULL
+      )
+    )sql",
+    R"sql(
       CREATE TABLE IF NOT EXISTS author_communities (
         run_id BIGINT NOT NULL REFERENCES clustering_runs(id) ON DELETE CASCADE,
         author_id INTEGER NOT NULL REFERENCES authors(id) ON DELETE CASCADE,
@@ -277,6 +284,7 @@ Status EnsureSchema(Database& database) {
 
   soci::session& sql = **session;
   try {
+    sql << "SET client_min_messages TO WARNING";
     soci::transaction transaction(sql);
 
     RenameLegacyTable(sql, "author_communities", "author_communities_legacy",

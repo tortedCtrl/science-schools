@@ -110,18 +110,11 @@ Result<Json> ParseRoot(std::string_view body) {
   return root;
 }
 
-}  // namespace
-
-Result<std::vector<domain::Author>> ParseAuthors(std::string_view body) {
-  auto root = ParseRoot(body);
-  if (!root) {
-    return std::unexpected(root.error());
-  }
-
+std::vector<domain::Author> ParseAuthorResults(const Json& results) {
   std::vector<domain::Author> authors;
-  authors.reserve(root->at("results").size());
+  authors.reserve(results.size());
 
-  for (const Json& item : root->at("results")) {
+  for (const Json& item : results) {
     if (!item.is_object()) {
       continue;
     }
@@ -142,6 +135,43 @@ Result<std::vector<domain::Author>> ParseAuthors(std::string_view body) {
     }
   }
   return authors;
+}
+
+}  // namespace
+
+Result<std::vector<domain::Author>> ParseAuthors(std::string_view body) {
+  auto root = ParseRoot(body);
+  if (!root) {
+    return std::unexpected(root.error());
+  }
+
+  return ParseAuthorResults(root->at("results"));
+}
+
+Result<AuthorsCursorPage> ParseAuthorsCursorPage(std::string_view body) {
+  auto root = ParseRoot(body);
+  if (!root) {
+    return std::unexpected(root.error());
+  }
+  if (!root->contains("meta") || !root->at("meta").is_object() ||
+      !root->at("meta").contains("next_cursor")) {
+    return MakeError(Errc::kParse,
+                     "OpenAlex authors response has no meta.next_cursor");
+  }
+
+  AuthorsCursorPage page{};
+  page.authors = ParseAuthorResults(root->at("results"));
+  const Json& next_cursor = root->at("meta").at("next_cursor");
+  if (next_cursor.is_string()) {
+    const std::string value = next_cursor.get<std::string>();
+    if (!value.empty()) {
+      page.next_cursor = value;
+    }
+  } else if (!next_cursor.is_null()) {
+    return MakeError(Errc::kParse,
+                     "OpenAlex meta.next_cursor must be a string or null");
+  }
+  return page;
 }
 
 Result<ParsedWork> ParseWorkRecord(const Json& item) {

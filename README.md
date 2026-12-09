@@ -50,7 +50,7 @@ VCPKG_ROOT=/home/ВАШ_ПОЛЬЗОВАТЕЛЬ_WSL/vcpkg
 
 Источник задаётся только полем `ingestion.source` в [backend/config.json](./backend/config.json):
 
-- `api` — прежняя загрузка российских авторов через OpenAlex API с фильтром `last_known_institutions.country_code:RU` и существующими `ingest_*` параметрами; `ingest_concurrency` также используется в snapshot-режиме;
+- `api` — загрузка российских авторов через OpenAlex API с фильтром `last_known_institutions.country_code:RU` и существующими `ingest_*` параметрами (`ingest_max_authors` — до 2 000 000). Если задан `OPENALEX_API_KEY`, список авторов, выходящий за offset-лимит в 10 000 записей, читается курсором; без ключа действует offset-лимит и превышающий его запрос завершается понятной ошибкой. `ingest_concurrency` также используется в snapshot-режиме;
 - `database` — пересчёт сообществ по уже сохранённому графу без обращения к OpenAlex;
 - `snapshot` — бесплатный публичный снапшот `works` из S3, без API-ключа.
 

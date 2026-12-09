@@ -28,6 +28,59 @@ Result<std::vector<domain::Author>> OpenAlexIngestSource::LoadAuthors() {
   const int page_size = std::max(config_.ingest_author_page_size, 1);
   const int page_count =
       std::max((config_.ingest_max_authors + page_size - 1) / page_size, 1);
+  const bool offset_limit_exceeded = page_count * page_size > 10000;
+  if (offset_limit_exceeded && !config_.openalex_api_key.empty()) {
+    openalex::OpenAlexClient client(ClientOptions(), limiter_);
+    std::vector<domain::Author> authors;
+    authors.reserve(static_cast<std::size_t>(config_.ingest_max_authors));
+    std::unordered_set<std::string> seen;
+    std::string cursor{"*"};
+    std::size_t completed_pages{0};
+    while (authors.size() <
+           static_cast<std::size_t>(config_.ingest_max_authors)) {
+      auto result = client.FetchAuthorsCursorPage(cursor, page_size);
+      if (!result) {
+        return std::unexpected(MakeError(
+            result.error().code, "OpenAlex author cursor page {} failed: {}",
+            completed_pages + 1, result.error().message));
+      }
+
+      ++completed_pages;
+      for (domain::Author& author : result->authors) {
+        if (authors.size() >=
+            static_cast<std::size_t>(config_.ingest_max_authors)) {
+          break;
+        }
+        if (seen.insert(author.openalex_id).second) {
+          authors.push_back(std::move(author));
+        }
+      }
+      if (completed_pages == 1 || completed_pages % 10 == 0 ||
+          authors.size() >=
+              static_cast<std::size_t>(config_.ingest_max_authors)) {
+        spdlog::info(
+            "Download progress: completed author cursor pages {} ({} authors)",
+            completed_pages, authors.size());
+      }
+
+      if (result->authors.empty() || !result->next_cursor.has_value()) {
+        break;
+      }
+      if (*result->next_cursor == cursor) {
+        return MakeError(Errc::kParse,
+                         "OpenAlex returned a repeated author cursor");
+      }
+      cursor = std::move(*result->next_cursor);
+    }
+    return authors;
+  }
+
+  if (offset_limit_exceeded) {
+    return MakeError(
+        Errc::kInvalidArgument,
+        "author offset pagination exceeds OpenAlex's 10000-result limit; "
+        "reduce ingest_max_authors or configure OPENALEX_API_KEY");
+  }
 
   std::vector<std::vector<domain::Author>> pages(
       static_cast<std::size_t>(page_count));

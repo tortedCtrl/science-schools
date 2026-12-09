@@ -11,6 +11,7 @@
 #include "common/error.hpp"
 #include "common/rate_limiter.hpp"
 #include "domain/models.hpp"
+#include "openalex/parser.hpp"
 
 namespace schools::openalex {
 
@@ -34,6 +35,8 @@ class OpenAlexClient {
   OpenAlexClient(ClientOptions options, RateLimiter& limiter);
 
   Result<std::vector<domain::Author>> FetchAuthorsPage(int page, int per_page);
+  Result<AuthorsCursorPage> FetchAuthorsCursorPage(
+      std::string_view cursor, int per_page);
 
   Result<std::vector<domain::Work>> FetchWorksPage(
       std::span<const std::string> author_ids,

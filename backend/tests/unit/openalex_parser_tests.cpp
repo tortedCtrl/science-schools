@@ -15,6 +15,7 @@ namespace {
 using Json = nlohmann::json;
 using schools::Errc;
 using schools::openalex::ParseAuthors;
+using schools::openalex::ParseAuthorsCursorPage;
 using schools::openalex::ParseWorks;
 
 const std::string kAnnaId = "https://openalex.org/A1";
@@ -75,6 +76,42 @@ TEST_CASE("author parser preserves identifiers Unicode names and institution") {
   CHECK(result->at(0).openalex_id == kAnnaId);
   CHECK(result->at(0).name == "Анна Петрова");
   CHECK(result->at(0).institution_name == "Университет");
+}
+
+TEST_CASE("author cursor parser returns the next cursor and authors") {
+  const auto result = ParseAuthorsCursorPage(R"({
+    "meta":{"next_cursor":"cursor-2"},
+    "results":[{"id":"https://openalex.org/A1","display_name":"Anna"}]
+  })");
+
+  REQUIRE(result.has_value());
+  REQUIRE(result->authors.size() == 1);
+  CHECK(result->authors[0].openalex_id == kAnnaId);
+  REQUIRE(result->next_cursor.has_value());
+  CHECK(*result->next_cursor == "cursor-2");
+}
+
+TEST_CASE("author cursor parser recognizes the end of pagination") {
+  const auto result = ParseAuthorsCursorPage(
+      R"({"meta":{"next_cursor":null},"results":[]})");
+
+  REQUIRE(result.has_value());
+  CHECK(result->authors.empty());
+  CHECK_FALSE(result->next_cursor.has_value());
+}
+
+TEST_CASE("author cursor parser rejects missing or invalid cursor metadata") {
+  SECTION("missing metadata") {
+    const auto result = ParseAuthorsCursorPage(R"({"results":[]})");
+    REQUIRE(!result.has_value());
+    CHECK(result.error().code == Errc::kParse);
+  }
+  SECTION("invalid cursor type") {
+    const auto result = ParseAuthorsCursorPage(
+        R"({"meta":{"next_cursor":42},"results":[]})");
+    REQUIRE(!result.has_value());
+    CHECK(result.error().code == Errc::kParse);
+  }
 }
 
 TEST_CASE("author parser tolerates absent or malformed optional metadata") {

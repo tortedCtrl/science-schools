@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -149,6 +150,33 @@ Result<std::vector<domain::Author>> OpenAlexClient::FetchAuthorsPage(
     return std::unexpected(fetched.error());
   }
   return authors;
+}
+
+Result<AuthorsCursorPage> OpenAlexClient::FetchAuthorsCursorPage(
+    std::string_view cursor, int per_page) {
+  const std::string url =
+      options_.base_url +
+      "/authors?filter=last_known_institutions.country_code:RU"
+      "&per_page=" +
+      std::to_string(per_page) + "&cursor=" + UrlEncode(cursor) +
+      BuildQuerySuffix(options_);
+  std::optional<AuthorsCursorPage> page;
+  auto fetched = Get(url, [&page](std::string_view body) -> Status {
+    auto parsed = ParseAuthorsCursorPage(body);
+    if (!parsed) {
+      return std::unexpected(parsed.error());
+    }
+    page = std::move(*parsed);
+    return {};
+  });
+  if (!fetched) {
+    return std::unexpected(fetched.error());
+  }
+  if (!page.has_value()) {
+    return MakeError(Errc::kInternal,
+                     "OpenAlex authors cursor response was not parsed");
+  }
+  return std::move(*page);
 }
 
 Result<std::vector<domain::Work>> OpenAlexClient::FetchWorksPage(

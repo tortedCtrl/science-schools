@@ -14,16 +14,18 @@ import {
   useGraph,
   type CommunityTopic,
 } from './hooks/backend';
-import { SummaryPanel } from './components/SummaryPanel';
+import { useBigClamCommunities } from './hooks/useBigClamCommunities';
+import { useDrilldownColors } from './hooks/useDrilldownColors';
+import { useHotkeys } from './hooks/useHotkeys';
+import { useNodeCanvasObject } from './hooks/useNodeCanvasObject';
+import { SummaryPanel } from './components/SummaryPanel/SummaryPanel';
+import type { LeftTab } from './components/SummaryPanel/SummaryPanel.types';
 import { InfoPanel } from './components/InfoPanel/InfoPanel';
 import { GraphView } from './components/GraphView/GraphView';
 import type { ForceGraphHandle } from './components/GraphView/GraphView.types';
-import { SearchModal } from './components/SearchModal/SearchModal';
-import { useHierarchicalGraph } from './hooks/useHierarchicalGraph';
 import {
   DOUBLE_CLICK_MS,
   MAX_DISPLAYED_NODES,
-  MAX_MULTI_OPEN_COMMUNITIES,
   TOAST_DURATION_MS,
 } from './constants';
 import {
@@ -32,28 +34,20 @@ import {
   saveBlobFile,
   serializeGraphData,
 } from './utils/graph';
-import type {
-  AlgorithmMode,
-  GraphData,
-  GraphNode,
-} from './types';
+import type { AlgorithmMode, GraphData, GraphNode } from './types';
 import './App.css';
 
 const MIN_ZOOM_SCALE = 0.35;
 const MAX_ZOOM_SCALE = 4;
 const INITIAL_ZOOM_SCALE = 1.2;
-
 const AUTHOR_RADIUS = 6;
 const COMMUNITY_RADIUS = AUTHOR_RADIUS * 1.5; // 9
 const EMPTY_MEMBERSHIPS: ReadonlyMap<string, number[]> = new Map();
-const COLLAPSED_COMMUNITIES: ReadonlySet<number> = new Set();
-const EMPTY_POSITION_CACHE: ReadonlyMap<string, { x: number; y: number }> =
-  new Map();
 
 type Toast = { id: string; text: string } | null;
 
 const isCommunityNode = (n: GraphNode): boolean =>
-n?.type === 'community' || String(n?.id ?? '').startsWith('community-');
+  String(n?.id ?? '').startsWith('community-');
 
 export default function App() {
   const fetchLeidenData = useGraph('leiden');
@@ -63,10 +57,10 @@ export default function App() {
 
   const [searchName, setSearchName] = useState('');
   const [searchDepth, setSearchDepth] = useState(1);
-  const [vCap, setVCap] = useState<number | ''>(MAX_DISPLAYED_NODES);
+  const [vCap, setVCap] = useState<number>(MAX_DISPLAYED_NODES);
   const [loading, setLoading] = useState(false);
   const [graphStatus, setGraphStatus] = useState<
-  'loading' | 'ready' | 'empty' | 'error'
+    'loading' | 'ready' | 'empty' | 'error'
   >('loading');
 
   const [fullGraphData, setFullGraphData] = useState<GraphData>({
@@ -90,34 +84,32 @@ export default function App() {
     new Map()
   );
 
+  const lastFullJsonRef = useRef<GraphData | null>(null);
+
   const [highlightedNodeIds, setHighlightedNodeIds] = useState<Set<string>>(
     new Set()
   );
   const [mainSearchNodeId, setMainSearchNodeId] = useState<string | null>(null);
 
   const [drilldownCommunityIds, setDrilldownCommunityIds] = useState<
-  number[] | null
+    number[] | null
   >(null);
+  const [drilldownActive, setDrilldownActive] = useState(false);
 
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const [searchModalOpen, setSearchModalOpen] = useState(false);
-  const [filtersOnlyModalOpen, setFiltersOnlyModalOpen] = useState(false);
+  const [leftTab, setLeftTab] = useState<LeftTab>('filters');
   const [toast, setToast] = useState<Toast>(null);
   const toastTimerRef = useRef<number | null>(null);
+  // Флаг: applyFiltersAndSearch сам загружает Leiden и применяет поиск;
+  // useEffect загрузки режима должен пропустить загрузку Leiden.
+  const pendingSearchRef = useRef(false);
 
   const selectedCommunityId =
-  typeof selectedNode?.community_id === 'number'
-  ? selectedNode.community_id
-  : null;
-
-  const hierarchicalGraph = useHierarchicalGraph(
-    rawGraph,
-    memberships,
-    COLLAPSED_COMMUNITIES,
-    EMPTY_POSITION_CACHE
-  );
+    typeof selectedNode?.community_id === 'number'
+      ? selectedNode.community_id
+      : null;
 
   const fetchCommunityTopics = useCommunityTopics(
     algorithmMode,
@@ -126,6 +118,14 @@ export default function App() {
   const displayedMemberships =
     topicNeighborhoodMemberships ??
     (algorithmMode === 'bigclam' ? memberships : EMPTY_MEMBERSHIPS);
+
+  const bigClamCommunities = useBigClamCommunities(rawGraph, memberships);
+
+  const { drilldownColors, communityColorMap } = useDrilldownColors(
+    highlightedNodeIds,
+    drilldownCommunityIds,
+    drilldownActive
+  );
 
   const viewportRef = useRef<HTMLDivElement>(null!);
   const graphRef = useRef<ForceGraphHandle | undefined>(undefined);
@@ -153,7 +153,7 @@ export default function App() {
       if (r.width <= 1 || r.height <= 1) return;
       setViewportSize({
         w: Math.max(1, Math.floor(r.width)),
-                      h: Math.max(1, Math.floor(r.height)),
+        h: Math.max(1, Math.floor(r.height)),
       });
     };
     const ro = new ResizeObserver(update);
@@ -174,6 +174,7 @@ export default function App() {
       const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
       const links = Array.isArray(data?.links) ? data.links : [];
       const full = { nodes, links };
+      lastFullJsonRef.current = full;
       setFullGraphData(full);
       setGraphData(full);
       setSelectedNode(null);
@@ -182,6 +183,7 @@ export default function App() {
     } catch (error) {
       console.error('Leiden graph API error:', error);
       const empty = { nodes: [], links: [] };
+      lastFullJsonRef.current = empty;
       setFullGraphData(empty);
       setGraphData(empty);
       setGraphStatus('error');
@@ -191,9 +193,26 @@ export default function App() {
     }
   }, [fetchLeidenData]);
 
+  const switchAlgorithmMode = useCallback((mode: AlgorithmMode) => {
+    setAlgorithmMode((prev) => {
+      if (prev === mode) return prev;
+      setTopicNeighborhood(null);
+      setTopicNeighborhoodMemberships(null);
+      setSelectedNode(null);
+      setHighlightedNodeIds(new Set());
+      setMainSearchNodeId(null);
+      return mode;
+    });
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
     async function loadMode() {
+      // applyFiltersAndSearch уже грузит Leiden и применяет поиск — пропускаем.
+      if (algorithmMode === 'leiden' && pendingSearchRef.current) {
+        return;
+      }
+
       setLoading(true);
       setGraphStatus('loading');
       setTopicNeighborhood(null);
@@ -207,16 +226,19 @@ export default function App() {
           await reloadLeidenGraph();
           return;
         }
-        // BigCLAM возвращает авторов и memberships, которые хук группирует.
         const { memberships: membershipMap, nodes, links } =
-        await fetchBigClamData();
+          await fetchBigClamData();
         if (!isMounted) return;
         setMemberships(membershipMap);
         const full = { nodes, links };
+        lastFullJsonRef.current = full;
         setRawGraph(full);
         setGraphStatus(
           nodes.length === 0 || membershipMap.size === 0 ? 'empty' : 'ready'
         );
+        if (drilldownActive && fullGraphData.nodes.length === 0) {
+          void reloadLeidenGraph();
+        }
       } catch (error) {
         console.error('BigCLAM graph error:', error);
         setMemberships(new Map());
@@ -230,87 +252,81 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [algorithmMode, fetchBigClamData, reloadLeidenGraph]);
+  }, [
+    algorithmMode,
+    fetchBigClamData,
+    reloadLeidenGraph,
+    drilldownActive,
+    fullGraphData.nodes.length,
+  ]);
 
-  // --- Итоговые данные для отображения (с лимитом), мемоизированы ---
+  const drilldownGraph = useMemo(() => {
+    if (!drilldownCommunityIds || drilldownCommunityIds.length === 0) {
+      return null;
+    }
+    const wanted = new Set<string>();
+    for (const [id, comms] of memberships) {
+      if (drilldownCommunityIds.some((c) => comms.includes(c))) {
+        wanted.add(id);
+      }
+    }
+    const nodes = fullGraphData.nodes.filter((n) =>
+      wanted.has(String(n.id))
+    );
+    const ids = new Set(nodes.map((n) => String(n.id)));
+    const links = fullGraphData.links.filter(
+      (l) => ids.has(getLinkId(l.source)) && ids.has(getLinkId(l.target))
+    );
+    return { nodes, links } as GraphData;
+  }, [drilldownCommunityIds, memberships, fullGraphData]);
+
   const limited = useMemo(() => {
     let source: GraphData;
     if (topicNeighborhood !== null) {
       source = topicNeighborhood;
+    } else if (drilldownGraph !== null) {
+      source = drilldownGraph;
     } else if (algorithmMode === 'bigclam') {
-      // Для сводки и экспорта сохраняем исходные данные об авторах.
-      source = rawGraph;
-    } else if (drilldownCommunityIds && drilldownCommunityIds.length > 0) {
-      const wanted = new Set<string>();
-      for (const [id, comms] of memberships) {
-        if (drilldownCommunityIds.some((c) => comms.includes(c))) {
-          wanted.add(id);
-        }
-      }
-      const nodes = fullGraphData.nodes.filter((n) =>
-      wanted.has(String(n.id))
-      );
-      const ids = new Set(nodes.map((n) => String(n.id)));
-      const links = fullGraphData.links.filter(
-        (l) => ids.has(getLinkId(l.source)) && ids.has(getLinkId(l.target))
-      );
-      source = { nodes, links };
+      source = bigClamCommunities;
     } else {
       source = graphData;
     }
-    const cap = vCap === '' ? MAX_DISPLAYED_NODES : vCap;
+    const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
     return limitGraph(source, Math.min(cap, MAX_DISPLAYED_NODES));
   }, [
     algorithmMode,
     topicNeighborhood,
-    rawGraph,
-    drilldownCommunityIds,
-    memberships,
-    fullGraphData,
+    drilldownGraph,
+    bigClamCommunities,
     graphData,
     vCap,
   ]);
 
-  const displayLimited = useMemo(() => {
-    if (algorithmMode !== 'bigclam') return limited;
-    const cap = vCap === '' ? MAX_DISPLAYED_NODES : vCap;
-    return limitGraph(
-      hierarchicalGraph,
-      Math.min(cap, MAX_DISPLAYED_NODES)
-    );
-  }, [algorithmMode, hierarchicalGraph, limited, vCap]);
+  const displayLimited = limited;
+
+  const visibleCommunityIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const n of displayLimited.data.nodes) {
+      if (String(n.id).startsWith('community-')) ids.push(String(n.id));
+    }
+    return ids;
+  }, [displayLimited.data.nodes]);
 
   useEffect(() => {
-    if (!limited.truncated && !displayLimited.truncated) return;
+    if (!displayLimited.truncated) return;
     const timer = window.setTimeout(() => {
-      const notices: string[] = [];
-      if (limited.truncated) {
-        notices.push(
-          algorithmMode === 'bigclam'
-            ? `Для сводки и экспорта использовано ${limited.data.nodes.length} из ${limited.total} авторов.`
-            : `Граф слишком большой: показано ${limited.data.nodes.length} из ${limited.total} вершин.`
-        );
-      }
-      if (displayLimited.truncated) {
-        notices.push(
-          `На графе показано ${displayLimited.data.nodes.length} из ${displayLimited.total} узлов.`
-        );
-      }
-      showToast(notices.join(' '));
+      showToast(
+        `Граф слишком большой: показано ${displayLimited.data.nodes.length} из ${displayLimited.total} вершин.`
+      );
     }, 0);
     return () => window.clearTimeout(timer);
   }, [
-    algorithmMode,
     displayLimited.data.nodes.length,
     displayLimited.total,
     displayLimited.truncated,
-    limited.data.nodes.length,
-    limited.total,
-    limited.truncated,
     showToast,
   ]);
 
-  // --- Физика ---
   useEffect(() => {
     const graph = graphRef.current;
     if (!graph) return;
@@ -320,12 +336,12 @@ export default function App() {
     const nodeCount = displayLimited.data.nodes.length;
 
     const chargeStrength = isBigclam
-    ? -Math.max(250, Math.min(900, nodeCount * 60))
-    : -Math.max(80, Math.min(300, nodeCount * 3));
+      ? -Math.max(250, Math.min(900, nodeCount * 60))
+      : -Math.max(80, Math.min(300, nodeCount * 3));
 
     const linkDistance = isBigclam
-    ? Math.max(80, Math.min(160, Math.sqrt(nodeCount) * 40))
-    : Math.max(40, Math.min(90, Math.sqrt(nodeCount) * 9));
+      ? Math.max(80, Math.min(160, Math.sqrt(nodeCount) * 40))
+      : Math.max(40, Math.min(90, Math.sqrt(nodeCount) * 9));
 
     const linkStrength = isBigclam ? 0.4 : 0.2;
 
@@ -336,12 +352,12 @@ export default function App() {
       graph.d3Force(
         'collide',
         d3
-        .forceCollide((node: GraphNode) => {
-          if (isCommunityNode(node)) return COMMUNITY_RADIUS + 6;
-          return AUTHOR_RADIUS + 4;
-        })
-        .strength(0.7)
-        .iterations(1)
+          .forceCollide((node: GraphNode) => {
+            if (isCommunityNode(node)) return COMMUNITY_RADIUS + 6;
+            return AUTHOR_RADIUS + 4;
+          })
+          .strength(0.7)
+          .iterations(1)
       );
     } else {
       graph.d3Force('collide', null);
@@ -372,111 +388,126 @@ export default function App() {
     selectedCommunityId !== null && currentCommunityTopics === null;
 
   useEffect(() => {
-    if (selectedCommunityId == null) {
-      return;
-    }
+    if (selectedCommunityId == null) return;
     let active = true;
     fetchCommunityTopics()
-    .then((topics) => {
-      if (active) {
-        setCommunityTopicsResult({
-          requestKey: communityTopicsRequestKey,
-          topics,
-          error: null,
-        });
-      }
-    })
-    .catch((error: unknown) => {
-      console.error('Community topics API error:', error);
-      if (active) {
-        setCommunityTopicsResult({
-          requestKey: communityTopicsRequestKey,
-          topics: [],
-          error: 'Не удалось загрузить темы научных школ.',
-        });
-      }
-    });
+      .then((topics) => {
+        if (active) {
+          setCommunityTopicsResult({
+            requestKey: communityTopicsRequestKey,
+            topics,
+            error: null,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Community topics API error:', error);
+        if (active) {
+          setCommunityTopicsResult({
+            requestKey: communityTopicsRequestKey,
+            topics: [],
+            error: 'Не удалось загрузить темы научных школ.',
+          });
+        }
+      });
     return () => {
       active = false;
     };
   }, [fetchCommunityTopics, communityTopicsRequestKey, selectedCommunityId]);
 
+  const runSearch = useCallback(
+    (full: GraphData, query: string, depth: number) => {
+      const baseLinks = full.links.filter((link) => !link.isHidden);
+
+      if (!query.trim()) {
+        setGraphData({ nodes: full.nodes, links: baseLinks });
+        setMainSearchNodeId(null);
+        setHighlightedNodeIds(new Set());
+        return;
+      }
+
+      const targetNode = full.nodes.find(
+        (n) =>
+          String(n.name).toLowerCase().includes(query.toLowerCase()) ||
+          String(n.id) === query
+      );
+      if (!targetNode) {
+        setGraphData({ nodes: [], links: [] });
+        setSelectedNode(null);
+        setMainSearchNodeId(null);
+        setHighlightedNodeIds(new Set());
+        return;
+      }
+
+      setSelectedNode(targetNode);
+      setMainSearchNodeId(String(targetNode.id));
+      const visited = new Set<string>([String(targetNode.id)]);
+      let current = new Set<string>([String(targetNode.id)]);
+      for (let d = 0; d < depth; d++) {
+        const next = new Set<string>();
+        baseLinks.forEach((link) => {
+          const s = getLinkId(link.source);
+          const t = getLinkId(link.target);
+          if (current.has(s) && !visited.has(t)) {
+            visited.add(t);
+            next.add(t);
+          }
+          if (current.has(t) && !visited.has(s)) {
+            visited.add(s);
+            next.add(s);
+          }
+        });
+        if (!next.size) break;
+        current = next;
+      }
+      const filteredLinks = baseLinks.filter((link) => {
+        const s = getLinkId(link.source);
+        const t = getLinkId(link.target);
+        return visited.has(s) && visited.has(t);
+      });
+      const filteredNodes = full.nodes.filter((n) => visited.has(String(n.id)));
+      setGraphData({ nodes: filteredNodes, links: filteredLinks });
+      setHighlightedNodeIds(new Set([String(targetNode.id)]));
+    },
+    []
+  );
+
   const applyFiltersAndSearch = useCallback(async () => {
-    setSearchModalOpen(false);
-    setFiltersOnlyModalOpen(false);
     setTopicNeighborhood(null);
     setTopicNeighborhoodMemberships(null);
 
     if (algorithmMode === 'bigclam') {
+      if (!searchName.trim()) return;
+
+      pendingSearchRef.current = true;
+      switchAlgorithmMode('leiden');
+      try {
+        const full = await reloadLeidenGraph();
+        runSearch(full, searchName, searchDepth);
+      } finally {
+        pendingSearchRef.current = false;
+      }
       return;
     }
 
     const full = await reloadLeidenGraph();
-    const baseLinks = full.links.filter((link) => !link.isHidden);
-
-    if (!searchName.trim()) {
-      setGraphData({ nodes: full.nodes, links: baseLinks });
-      setMainSearchNodeId(null);
-      setHighlightedNodeIds(new Set());
-      return;
-    }
-
-    const targetNode = full.nodes.find(
-      (n) =>
-      String(n.name).toLowerCase().includes(searchName.toLowerCase()) ||
-      String(n.id) === searchName
-    );
-    if (!targetNode) {
-      setGraphData({ nodes: [], links: [] });
-      setSelectedNode(null);
-      return;
-    }
-
-    setSelectedNode(targetNode);
-    setMainSearchNodeId(String(targetNode.id));
-    const visited = new Set<string>([String(targetNode.id)]);
-    let current = new Set<string>([String(targetNode.id)]);
-    for (let depth = 0; depth < searchDepth; depth++) {
-      const next = new Set<string>();
-      baseLinks.forEach((link) => {
-        const s = getLinkId(link.source);
-        const t = getLinkId(link.target);
-        if (current.has(s) && !visited.has(t)) {
-          visited.add(t);
-          next.add(t);
-        }
-        if (current.has(t) && !visited.has(s)) {
-          visited.add(s);
-          next.add(s);
-        }
-      });
-      if (!next.size) break;
-      current = next;
-    }
-    const filteredLinks = baseLinks.filter((link) => {
-      const s = getLinkId(link.source);
-      const t = getLinkId(link.target);
-      return visited.has(s) && visited.has(t);
-    });
-    const filteredNodes = full.nodes.filter((n) => visited.has(String(n.id)));
-    setGraphData({ nodes: filteredNodes, links: filteredLinks });
-    setHighlightedNodeIds(new Set([String(targetNode.id)]));
+    runSearch(full, searchName, searchDepth);
   }, [
     algorithmMode,
-    reloadLeidenGraph,
     searchName,
     searchDepth,
+    reloadLeidenGraph,
+    runSearch,
+    switchAlgorithmMode,
   ]);
 
   const handleTopicAuthorChoose = async (authorId: number) => {
-    const cap = vCap === '' ? MAX_DISPLAYED_NODES : vCap;
+    const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
     if (!Number.isInteger(cap) || cap < 1 || cap > 1000) {
       showToast('Лимит вершин должен быть от 1 до 1000.');
       return;
     }
 
-    setSearchModalOpen(false);
-    setFiltersOnlyModalOpen(false);
     setLoading(true);
     setGraphStatus('loading');
     setTopicNeighborhood(null);
@@ -495,7 +526,8 @@ export default function App() {
       setTopicNeighborhood(neighborhood);
       setTopicNeighborhoodMemberships(result.memberships);
       setSelectedNode(
-        result.nodes.find((node) => String(node.id) === String(authorId)) ?? null
+        result.nodes.find((node) => String(node.id) === String(authorId)) ??
+          null
       );
       setMainSearchNodeId(String(authorId));
       setHighlightedNodeIds(new Set([String(authorId)]));
@@ -510,22 +542,27 @@ export default function App() {
     }
   };
 
-  const switchAlgorithmMode = (mode: AlgorithmMode) => {
-    if (mode === algorithmMode) return;
-    setAlgorithmMode(mode);
-    setTopicNeighborhood(null);
-    setTopicNeighborhoodMemberships(null);
-    setSelectedNode(null);
-    setHighlightedNodeIds(new Set());
-    setMainSearchNodeId(null);
-    setDrilldownCommunityIds(null);
-    setGraphData({ nodes: [], links: [] });
-    setFullGraphData({ nodes: [], links: [] });
-    setRawGraph({ nodes: [], links: [] });
-    setMemberships(new Map());
+  const toggleCommunityHighlight = (node: GraphNode) => {
+    if (!node?.id) return;
+    setHighlightedNodeIds((prev) => {
+      const next = new Set(prev);
+      const id = String(node.id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
-  const onNodeClick = (node: GraphNode) => {
+  const onNodeClick = (node: GraphNode, event?: MouseEvent) => {
+    if (
+      event?.shiftKey &&
+      algorithmMode === 'bigclam' &&
+      isCommunityNode(node)
+    ) {
+      toggleCommunityHighlight(node);
+      return;
+    }
+
     if (clickTimerRef.current != null) {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
@@ -570,28 +607,24 @@ export default function App() {
       }
     }
     if (!ids.length) ids = [communityId];
-    ids = ids.slice(0, MAX_MULTI_OPEN_COMMUNITIES);
 
     setDrilldownCommunityIds(ids);
-    setAlgorithmMode('leiden');
+    setDrilldownActive(true);
     setTopicNeighborhood(null);
     setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
+
+    if (fullGraphData.nodes.length === 0) {
+      void reloadLeidenGraph();
+    }
   };
 
   const onNodeRightClick = (node: GraphNode) => {
     if (algorithmMode !== 'bigclam') return;
     if (!isCommunityNode(node)) return;
-    if (!node?.id) return;
-    setHighlightedNodeIds((prev) => {
-      const next = new Set(prev);
-      const id = String(node.id);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    toggleCommunityHighlight(node);
   };
 
   const onBackgroundClick = () => {
@@ -603,26 +636,25 @@ export default function App() {
     setSelectedNode(null);
   };
 
-  const backToCommunities = () => {
+  const backToCommunities = useCallback(() => {
     setDrilldownCommunityIds(null);
+    setDrilldownActive(false);
     setAlgorithmMode('bigclam');
     setTopicNeighborhood(null);
     setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
-  };
+  }, []);
 
-  const downloadGraph = async () => {
+  // downloadGraph объявлен до useHotkeys, чтобы не было «used before declaration».
+  const downloadGraph = useCallback(async () => {
     try {
+      const source = lastFullJsonRef.current ?? limited.data;
       const graphFile = new Blob(
         [
           JSON.stringify(
-            serializeGraphData(
-              limited.data,
-              algorithmMode,
-              displayedMemberships
-            ),
+            serializeGraphData(source, algorithmMode, displayedMemberships),
             null,
             2
           ),
@@ -636,7 +668,19 @@ export default function App() {
       console.error('Graph download API error:', error);
       showToast('Не удалось скачать JSON графа с сервера.');
     }
-  };
+  }, [algorithmMode, displayedMemberships, limited.data, showToast]);
+
+  const handleLeftTabClick = useCallback(
+    (tab: LeftTab) => {
+      if (leftOpen && leftTab === tab) {
+        setLeftOpen(false);
+      } else {
+        setLeftOpen(true);
+        setLeftTab(tab);
+      }
+    },
+    [leftOpen, leftTab]
+  );
 
   const zoomDoneRef = useRef(false);
   useEffect(() => {
@@ -654,199 +698,206 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [graphStatus, algorithmMode]);
 
-  const nodeCanvasObject = (
-    node: GraphNode,
-    ctx: CanvasRenderingContext2D,
-    scale: number
-  ) => {
-    const isCommunity = isCommunityNode(node) && algorithmMode === 'bigclam';
-    const baseRadius = isCommunity ? COMMUNITY_RADIUS : AUTHOR_RADIUS;
-    const x = node.x ?? 0;
-    const y = node.y ?? 0;
-    const highlighted = highlightedNodeIds.has(String(node.id));
-    const isMain =
-    mainSearchNodeId != null && String(node.id) === mainSearchNodeId;
+  const zoomIn = useCallback(() => {
+    const g = graphRef.current as any;
+    const current = g?.zoom?.() ?? INITIAL_ZOOM_SCALE;
+    g?.zoom?.(Math.min(MAX_ZOOM_SCALE, current * 1.2), 200);
+  }, []);
+  const zoomOut = useCallback(() => {
+    const g = graphRef.current as any;
+    const current = g?.zoom?.() ?? INITIAL_ZOOM_SCALE;
+    g?.zoom?.(Math.max(MIN_ZOOM_SCALE, current / 1.2), 200);
+  }, []);
+  const zoomReset = useCallback(() => {
+    graphRef.current?.zoom(INITIAL_ZOOM_SCALE, 300);
+  }, []);
 
-    ctx.beginPath();
-    ctx.arc(x, y, baseRadius, 0, 2 * Math.PI);
-    if (isCommunity) {
-      ctx.fillStyle = '#eb2f96';
-    } else if (algorithmMode === 'leiden' && node.community_id != null) {
-      ctx.fillStyle = `hsl(${(node.community_id * 137.508) % 360} 70% 55%)`;
-    } else {
-      ctx.fillStyle = node.type === 'project' ? '#52c41a' : '#1890ff';
-    }
-    ctx.fill();
-
-    if (highlighted || isMain) {
-      ctx.setLineDash([4 / scale, 3 / scale]);
-      ctx.strokeStyle = isMain ? '#ffd666' : '#69c0ff';
-      ctx.lineWidth = Math.max(1.5, 2.5 / scale);
-    } else {
-      ctx.setLineDash([]);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(0.5, 1.5 / scale);
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const label = node.name || '';
-    const fontSize = Math.max(4, (isCommunity ? 10 : 12) / scale);
-    if (scale >= (isCommunity ? 0.5 : 0.8) && label) {
-      ctx.fillStyle = '#fff';
-      ctx.font = `bold ${fontSize}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        label,
-        x,
-        y + (isCommunity ? -2 : baseRadius + 10 / scale)
-      );
-      if (isCommunity && node.memberCount) {
-        ctx.font = `${fontSize * 0.8}px sans-serif`;
-        ctx.fillText(`(${node.memberCount})`, x, y + 9 / scale);
+  const onEnterDrilldown = useCallback(
+    (ids: number[]) => {
+      setDrilldownCommunityIds(ids);
+      setDrilldownActive(true);
+      setTopicNeighborhood(null);
+      setTopicNeighborhoodMemberships(null);
+      setSelectedNode(null);
+      setHighlightedNodeIds(new Set());
+      setMainSearchNodeId(null);
+      if (fullGraphData.nodes.length === 0) {
+        void reloadLeidenGraph();
       }
+    },
+    [fullGraphData.nodes.length, reloadLeidenGraph]
+  );
+
+  const onEscape = useCallback(() => {
+    if (drilldownActive || (drilldownCommunityIds?.length ?? 0) > 0) {
+      backToCommunities();
+    } else if (highlightedNodeIds.size > 0) {
+      setHighlightedNodeIds(new Set());
     }
-  };
+  }, [
+    drilldownActive,
+    drilldownCommunityIds,
+    highlightedNodeIds,
+    backToCommunities,
+  ]);
+
+  const toggleRightPanel = useCallback(() => {
+    setRightOpen((v) => !v);
+  }, []);
+
+  const selectAllCommunities = useCallback((ids: string[]) => {
+    setHighlightedNodeIds(new Set(ids));
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setHighlightedNodeIds(new Set());
+  }, []);
+
+  useHotkeys({
+    algorithmMode,
+    highlightedNodeIds,
+    drilldownActive,
+    drilldownCommunityIds,
+    fullGraphDataNodeCount: fullGraphData.nodes.length,
+    visibleCommunityIds,
+    switchAlgorithmMode,
+    backToCommunities,
+    onEnterDrilldown,
+    onEscape,
+    selectAllCommunities,
+    clearSelection,
+    onDownload: downloadGraph,
+    toggleLeftTab: handleLeftTabClick,
+    toggleRightPanel,
+    zoomIn,
+    zoomOut,
+    zoomReset,
+  });
+
+  const nodeCanvasObject = useNodeCanvasObject({
+    algorithmMode,
+    highlightedNodeIds,
+    mainSearchNodeId,
+    communityColorMap,
+    drilldownColors,
+    drilldownActive,
+    memberships,
+  });
 
   return (
     <div className="app-container">
-    <SummaryPanel
-      key={algorithmMode}
-      open={leftOpen}
-      onToggle={() => setLeftOpen((v) => !v)}
-      algorithm={algorithmMode}
-      graphData={limited.data}
-      memberships={displayedMemberships}
-    />
+      <SummaryPanel
+        key={algorithmMode}
+        open={leftOpen}
+        algorithm={algorithmMode}
+        graphData={limited.data}
+        memberships={displayedMemberships}
+        activeTab={leftTab}
+        onSelectTab={handleLeftTabClick}
+        searchName={searchName}
+        setSearchName={setSearchName}
+        searchDepth={searchDepth}
+        setSearchDepth={setSearchDepth}
+        vCap={vCap}
+        setVCap={setVCap}
+        onApply={applyFiltersAndSearch}
+        loading={loading}
+        onTopicAuthorChoose={handleTopicAuthorChoose}
+      />
 
-    <div className="graph-stage">
-    <div className="mode-switch">
-    <button
-    type="button"
-    className={`mode-btn ${
-      algorithmMode === 'bigclam' ? 'active' : ''
-    }`}
-    onClick={() => switchAlgorithmMode('bigclam')}
-    >
-    BigCLAM
-    </button>
-    <button
-    type="button"
-    className={`mode-btn ${
-      algorithmMode === 'leiden' ? 'active' : ''
-    }`}
-    onClick={() => switchAlgorithmMode('leiden')}
-    >
-    Leiden
-    </button>
-    </div>
+      <div className="graph-stage">
+        <div className="mode-switch">
+          <button
+            type="button"
+            className={`mode-btn ${
+              algorithmMode === 'bigclam' ? 'active' : ''
+            }`}
+            onClick={() => switchAlgorithmMode('bigclam')}
+          >
+            BigCLAM
+          </button>
+          <button
+            type="button"
+            className={`mode-btn ${
+              algorithmMode === 'leiden' ? 'active' : ''
+            }`}
+            onClick={() => switchAlgorithmMode('leiden')}
+          >
+            Leiden
+          </button>
+        </div>
 
-    {drilldownCommunityIds && drilldownCommunityIds.length > 0 && (
-      <button
-      type="button"
-      className="back-to-communities-floating"
-      onClick={backToCommunities}
-      >
-      ← Назад к сообществам
-      </button>
-    )}
+        <GraphView
+          key={`graph-${algorithmMode}`}
+          graphData={displayLimited.data}
+          viewportSize={viewportSize}
+          viewportRef={viewportRef}
+          graphRef={graphRef}
+          minZoom={MIN_ZOOM_SCALE}
+          maxZoom={MAX_ZOOM_SCALE}
+          nodeCanvasObject={nodeCanvasObject}
+          onNodeClick={(node: GraphNode, event: MouseEvent) => {
+            if (
+              pendingClickNodeRef.current &&
+              pendingClickNodeRef.current.id === node.id &&
+              !event?.shiftKey
+            ) {
+              onNodeDoubleClick(node);
+            } else {
+              onNodeClick(node, event);
+            }
+          }}
+          onNodeRightClick={onNodeRightClick}
+          onBackgroundClick={onBackgroundClick}
+          linkColor={
+            algorithmMode === 'bigclam'
+              ? () => 'rgba(255,255,255,0.45)'
+              : () => 'rgba(255,255,255,0.3)'
+          }
+          linkWidth={algorithmMode === 'bigclam' ? () => 1.5 : () => 1}
+          linkDirectionalParticles={() => 0}
+        />
 
-    <GraphView
-    key={`graph-${algorithmMode}-${
-      drilldownCommunityIds?.join(',') ?? 'none'
-    }`}
-    graphData={displayLimited.data}
-    viewportSize={viewportSize}
-    viewportRef={viewportRef}
-    graphRef={graphRef}
-    minZoom={MIN_ZOOM_SCALE}
-    maxZoom={MAX_ZOOM_SCALE}
-    nodeCanvasObject={nodeCanvasObject}
-    onNodeClick={(node: GraphNode) => {
-      if (
-        pendingClickNodeRef.current &&
-        pendingClickNodeRef.current.id === node.id
-      ) {
-        onNodeDoubleClick(node);
-      } else {
-        onNodeClick(node);
-      }
-    }}
-    onNodeRightClick={onNodeRightClick}
-    onBackgroundClick={onBackgroundClick}
-    linkColor={algorithmMode === 'bigclam'
-      ? () => 'rgba(255,255,255,0.45)'
-      : () => 'rgba(255,255,255,0.3)'}
-    linkWidth={
-      algorithmMode === 'bigclam'
-  ? () => 1.5
-  : () => 1
-    }
-    linkDirectionalParticles={() => 0}
-    />
-
-    {loading && (
-      <div className="graph-status graph-status-loading">
-      Сервер обрабатывает данные…
+        {loading && (
+          <div className="graph-status graph-status-loading">
+            Сервер обрабатывает данные…
+          </div>
+        )}
+        {!loading && graphStatus === 'error' && (
+          <div className="graph-status graph-status-error">
+            Сервер не запущен или API недоступен
+          </div>
+        )}
+        {!loading && graphStatus === 'empty' && (
+          <div className="graph-status graph-status-empty">
+            {algorithmMode === 'bigclam'
+              ? 'Результаты BigCLAM ещё не рассчитаны или отсутствуют'
+              : 'Данные отсутствуют или ещё обрабатываются сервером'}
+          </div>
+        )}
       </div>
-    )}
-    {!loading && graphStatus === 'error' && (
-      <div className="graph-status graph-status-error">
-      Сервер не запущен или API недоступен
-      </div>
-    )}
-    {!loading && graphStatus === 'empty' && (
-      <div className="graph-status graph-status-empty">
-      {algorithmMode === 'bigclam'
-        ? 'Результаты BigCLAM ещё не рассчитаны или отсутствуют'
-    : 'Данные отсутствуют или ещё обрабатываются сервером'}
-    </div>
-    )}
-    </div>
 
-    <InfoPanel
-    selectedNode={selectedNode}
-    rightOpen={rightOpen}
-    onToggleRight={() => setRightOpen((v) => !v)}
-    showCommunityTopics={selectedCommunityId !== null}
-    communityTopics={communityTopics}
-    communityTopicsLoading={communityTopicsLoading}
-    communityTopicsError={communityTopicsError}
-    onOpenFilters={() => setFiltersOnlyModalOpen(true)}
-    onDownloadGraph={downloadGraph}
-    downloadDisabled={
-      displayLimited.data.nodes.length === 0
-    }
-    backToCommunitiesVisible={Boolean(
-      drilldownCommunityIds && drilldownCommunityIds.length > 0
-    )}
-    onBackToCommunities={backToCommunities}
-    />
+      <InfoPanel
+        selectedNode={selectedNode}
+        rightOpen={rightOpen}
+        onToggleRight={() => setRightOpen((v) => !v)}
+        showCommunityTopics={selectedCommunityId !== null}
+        communityTopics={communityTopics}
+        communityTopicsLoading={communityTopicsLoading}
+        communityTopicsError={communityTopicsError}
+        onDownloadGraph={downloadGraph}
+        downloadDisabled={displayLimited.data.nodes.length === 0}
+        backToCommunitiesVisible={Boolean(
+          drilldownCommunityIds && drilldownCommunityIds.length > 0
+        )}
+        onBackToCommunities={backToCommunities}
+      />
 
-    <SearchModal
-    open={searchModalOpen || filtersOnlyModalOpen}
-    onClose={() => {
-      setSearchModalOpen(false);
-      setFiltersOnlyModalOpen(false);
-    }}
-    searchName={searchName}
-    setSearchName={setSearchName}
-    searchDepth={searchDepth}
-    setSearchDepth={setSearchDepth}
-    vCap={vCap}
-    setVCap={setVCap}
-    onApply={applyFiltersAndSearch}
-    loading={loading}
-    algorithmMode={algorithmMode}
-    onTopicAuthorChoose={handleTopicAuthorChoose}
-    />
-
-    {toast && (
-      <div className="toast" role="status">
-      {toast.text}
-      </div>
-    )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast.text}
+        </div>
+      )}
     </div>
   );
 }

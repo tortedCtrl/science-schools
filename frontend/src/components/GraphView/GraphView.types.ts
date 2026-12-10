@@ -1,28 +1,33 @@
 // src/components/GraphView/GraphView.types.ts
 import type { RefObject } from 'react';
-import type {
-  ForceGraphMethods,
-  LinkObject,
-  NodeObject,
-} from 'react-force-graph-2d';
-import type { GraphData, GraphLink, GraphNode } from '../../types';
+import type { ColorMode } from '../../types';
 
-export type ForceGraphHandle = ForceGraphMethods<
-  NodeObject<GraphNode>,
-  LinkObject<GraphNode, GraphLink>
->;
+export type ForceGraphHandle = {
+  d3Force: (name: string, force?: any) => any;
+  d3ReheatSimulation: () => void;
+  zoom: (scale?: number, duration?: number) => void;
+  graphData: () => { nodes: any[]; links: any[] };
+  screen2GraphCoords: (x: number, y: number) => { x: number; y: number };
+  graph2ScreenCoords: (x: number, y: number) => { x: number; y: number };
+  [key: string]: any;
+};
 
 export interface GraphViewProps {
-  graphData: GraphData;
+  graphData: { nodes: any[]; links: any[] };
   viewportSize: { w: number; h: number };
   viewportRef: RefObject<HTMLDivElement>;
 
-  onNodeClick: (node: GraphNode) => void;
-  onNodeRightClick?: (node: GraphNode, event: MouseEvent) => void;
+  // Необязательны: App передаёт свой nodeCanvasObject, поэтому дефолтная
+  // раскраска (colorMode/highlightCluster) не используется.
+  colorMode?: ColorMode;
+  highlightCluster?: boolean;
+
+  onNodeClick: (node: any, event: MouseEvent) => void;
+  onNodeRightClick?: (node: any, event: MouseEvent) => void;
   onBackgroundClick?: () => void;
-  graphRef?: RefObject<ForceGraphHandle | undefined>;
+  graphRef?: RefObject<any>;
   nodeCanvasObject?: (
-    node: GraphNode,
+    node: any,
     ctx: CanvasRenderingContext2D,
     globalScale: number
   ) => void;
@@ -30,9 +35,10 @@ export interface GraphViewProps {
     ctx: CanvasRenderingContext2D,
     globalScale: number
   ) => void;
-  linkColor?: (link: GraphLink) => string;
-  linkWidth?: (link: GraphLink) => number;
-  linkDirectionalParticles?: (link: GraphLink) => number;
+  linkColor?: (link: any) => string;
+  linkWidth?: (link: any) => number;
+  linkDirectionalParticles?: (link: any) => number;
+  linkCurvature?: (link: any) => number;
 
   minZoom?: number;
   maxZoom?: number;

@@ -34,9 +34,16 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(ZLIB REQUIRED)
 
+include(FetchContent)
+FetchContent_Declare(
+    AnyAny
+    GIT_REPOSITORY https://github.com/kelbon/AnyAny.git
+    GIT_TAG main
+)
+FetchContent_MakeAvailable(AnyAny)
+
 # GVE-Leiden is header-only and has no CMakeLists.txt of its own. FetchContent
 # downloads the exact revision and the interface target exposes its headers.
-include(FetchContent)
 FetchContent_Declare(
     gve_leiden
     GIT_REPOSITORY https://github.com/puzzlef/leiden-communities-openmp.git
@@ -134,4 +141,22 @@ else()
 endif()
 
 add_subdirectory(src)
-add_subdirectory(apps/server)
+
+add_executable(backend_server main.cpp)
+target_link_libraries(backend_server PRIVATE backend_core)
+
+option(STATIC_RUNTIME "Link libstdc++ and libgcc statically" OFF)
+if(STATIC_RUNTIME AND NOT MSVC)
+    target_link_options(backend_server PRIVATE -static-libstdc++ -static-libgcc)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.8.1
+    )
+    FetchContent_MakeAvailable(Catch2)
+    add_subdirectory(tests)
+endif()

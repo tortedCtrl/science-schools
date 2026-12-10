@@ -1,14 +1,15 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <cstddef>
-#include "domain/models.hpp"
+
 #include "common/error.hpp"
-#include "repository/author_repository.hpp"
-#include "repository/community_repository.hpp"
-#include "repository/graph_repository.hpp"
+#include "domain/models.hpp"
+#include "repository/any_author_repository.hpp"
+#include "repository/any_community_repository.hpp"
+#include "repository/any_graph_repository.hpp"
 
 namespace schools::service {
 
@@ -16,10 +17,10 @@ namespace schools::service {
 // means the repositories never depend on the API representation.
 class QueryService {
  public:
-  QueryService(repository::AuthorRepository& authors,
-              repository::GraphRepository& graph,
-              repository::CommunityRepository& communities)
-      : authors_{authors}, graph_{graph},  communities_{communities} {}
+  QueryService(repository::AnyAuthorRepository::ref authors,
+               repository::AnyGraphRepository::ref graph,
+               repository::AnyCommunityRepository::ref communities)
+      : authors_{authors}, graph_{graph}, communities_{communities} {}
 
   Result<std::string> ListAuthorsJson();
   Result<std::string> GetAuthorCardJson(std::int32_t author_id);
@@ -34,7 +35,9 @@ class QueryService {
                                               std::string_view topic_id);
   Result<std::string> GetClusterContentJson(std::string_view algorithm,
                                             std::int32_t community_id);
-  Result<std::string> GetNeighborhoodJson(std::string_view algorithm, std::int32_t author_id, int depth, std::size_t v_cap);
+  Result<std::string> GetNeighborhoodJson(std::string_view algorithm,
+                                          std::int32_t author_id, int depth,
+                                          std::size_t v_cap);
   Result<std::string> SearchAuthorsJson(std::string_view query);
   Result<std::string> ListAuthorsByTopicJson(
       std::string_view topic_id, std::string_view organization,
@@ -43,11 +46,11 @@ class QueryService {
       std::int32_t year_from, std::int32_t year_to, double min_score,
       std::int32_t min_collaborators, std::string_view sort);
  private:
-  std::string SerializeGraph(const domain::GraphData& graph_data, std::string_view algorithm);
-  repository::AuthorRepository& authors_;
-  repository::GraphRepository& graph_;
-  repository::CommunityRepository& communities_;
+  std::string SerializeGraph(const domain::GraphData& graph_data,
+                             std::string_view algorithm);
+  repository::AnyAuthorRepository::ref authors_;
+  repository::AnyGraphRepository::ref graph_;
+  repository::AnyCommunityRepository::ref communities_;
 };
 
 }  // namespace schools::service
-

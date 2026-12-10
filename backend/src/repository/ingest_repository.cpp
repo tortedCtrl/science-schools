@@ -1,4 +1,5 @@
 #include "repository/ingest_repository.hpp"
+#include "repository/community_write.hpp"
 
 #include <soci/soci.h>
 
@@ -7,8 +8,10 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "repository/bulk_insert.hpp"
@@ -217,6 +220,34 @@ void InsertArticleTopics(
   }
 }
 
+void ClearImportedGraph(soci::session& sql) {
+  sql << "DELETE FROM snapshot_state";
+  sql << "DELETE FROM clustering_runs";
+  sql << "DELETE FROM author_communities";
+  sql << "DELETE FROM community_topics";
+  sql << "DELETE FROM author_to_article";
+  sql << "DELETE FROM coauthorship_edges";
+  sql << "DELETE FROM article_topics";
+  sql << "DELETE FROM author_meta_articles";
+  sql << "DELETE FROM authors";
+}
+
+Status InsertGraph(soci::session& sql,
+                   std::span<const domain::Author> authors,
+                   std::span<const domain::Edge> edges,
+                   std::span<const domain::Article> articles,
+                   std::span<const domain::AuthorArticle> links) {
+  InsertAuthors(sql, authors);
+  auto edges_inserted = InsertEdges(sql, edges);
+  if (!edges_inserted) {
+    return edges_inserted;
+  }
+  InsertArticles(sql, articles);
+  InsertArticleTopics(sql, articles);
+  InsertAuthorArticles(sql, links);
+  return {};
+}
+
 }  // namespace
 
 Status IngestRepository::ClearImportData() {
@@ -228,14 +259,7 @@ Status IngestRepository::ClearImportData() {
   soci::session& sql = **session;
   try {
     soci::transaction transaction(sql);
-    sql << "DELETE FROM clustering_runs";
-    sql << "DELETE FROM author_communities";
-    sql << "DELETE FROM community_topics";
-    sql << "DELETE FROM author_to_article";
-    sql << "DELETE FROM coauthorship_edges";
-    sql << "DELETE FROM article_topics";
-    sql << "DELETE FROM author_meta_articles";
-    sql << "DELETE FROM authors";
+    ClearImportedGraph(sql);
     transaction.commit();
     return {};
   } catch (const std::exception& error) {
@@ -256,18 +280,69 @@ Status IngestRepository::SaveGraph(
   soci::session& sql = **session;
   try {
     soci::transaction transaction(sql);
-    InsertAuthors(sql, authors);
-    auto edges_inserted = InsertEdges(sql, edges);
-    if (!edges_inserted) {
-      return std::unexpected(edges_inserted.error());
+    if (auto inserted = InsertGraph(sql, authors, edges, articles, links); !inserted) {
+      return inserted;
     }
-    InsertArticles(sql, articles);
-    InsertArticleTopics(sql, articles);
-    InsertAuthorArticles(sql, links);
     transaction.commit();
     return {};
   } catch (const std::exception& error) {
     return MakeError(Errc::kDatabase, "save imported graph: {}", error.what());
+  }
+}
+
+Result<std::optional<std::string>> IngestRepository::GetPublishedSnapshotDate(
+    double download_percent) {
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+  try {
+    const soci::rowset<soci::row> rows =
+        ((**session).prepare << "SELECT release_date FROM snapshot_state "
+                              "WHERE id = 1 AND download_percent = :percent",
+         soci::use(download_percent));
+    for (const soci::row& row : rows) {
+      return row.get<std::string>(0);
+    }
+    return std::nullopt;
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "read published snapshot date: {}",
+                     error.what());
+  }
+}
+
+Status IngestRepository::PublishSnapshot(
+    std::string_view release_date, double download_percent,
+    std::span<const domain::Author> authors,
+    std::span<const domain::Edge> edges,
+    std::span<const domain::Article> articles,
+    std::span<const domain::AuthorArticle> links,
+    std::span<const domain::Membership> leiden,
+    std::span<const domain::CommunityTopic> leiden_topics,
+    std::span<const domain::Membership> bigclam,
+    std::span<const domain::CommunityTopic> bigclam_topics) {
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+  soci::session& sql = **session;
+  try {
+    soci::transaction transaction(sql);
+    ClearImportedGraph(sql);
+    if (auto inserted = InsertGraph(sql, authors, edges, articles, links);
+        !inserted) {
+      return inserted;
+    }
+    SaveCommunityResults(sql, "leiden", leiden, leiden_topics);
+    SaveCommunityResults(sql, "bigclam", bigclam, bigclam_topics);
+    const std::string date{release_date};
+    sql << "INSERT INTO snapshot_state (id, release_date, download_percent) "
+           "VALUES (1, :date, :percent)",
+        soci::use(date), soci::use(download_percent);
+    transaction.commit();
+    return {};
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "publish snapshot: {}", error.what());
   }
 }
 

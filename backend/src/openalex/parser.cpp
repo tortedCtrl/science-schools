@@ -67,6 +67,34 @@ domain::ArticleTopic ParseTopic(const Json& item,
   return topic;
 }
 
+domain::Work ParseWorkFields(const Json& item) {
+  domain::Work work{};
+  work.openalex_id = GetString(item, "id");
+  work.title = GetString(item, "title");
+  work.year = GetInt(item, "publication_year");
+
+  if (item.contains("topics") && item["topics"].is_array()) {
+    for (const Json& topic_json : item["topics"]) {
+      if (!topic_json.is_object()) {
+        continue;
+      }
+
+      const std::string topic_id = GetString(topic_json, "id");
+      if (topic_id.empty()) {
+        continue;
+      }
+
+      const bool is_primary =
+          item.contains("primary_topic") &&
+          item["primary_topic"].is_object() &&
+          GetString(item["primary_topic"], "id") == topic_id;
+
+      work.topics.push_back(ParseTopic(topic_json, is_primary));
+    }
+  }
+  return work;
+}
+
 Result<Json> ParseRoot(std::string_view body) {
   Json root;
   try {
@@ -116,6 +144,51 @@ Result<std::vector<domain::Author>> ParseAuthors(std::string_view body) {
   return authors;
 }
 
+Result<ParsedWork> ParseWorkRecord(const Json& item) {
+  if (!item.is_object()) {
+    return MakeError(Errc::kParse, "OpenAlex work is not an object");
+  }
+  try {
+    ParsedWork record;
+    if (GetString(item, "id").empty()) {
+      return MakeError(Errc::kParse, "OpenAlex work has no id");
+    }
+    record.work = ParseWorkFields(item);
+
+    std::unordered_set<std::string> seen_in_work;
+    if (item.contains("authorships") && item["authorships"].is_array()) {
+      for (const Json& authorship : item["authorships"]) {
+        if (!authorship.is_object() || !authorship.contains("author") ||
+            !authorship["author"].is_object()) {
+          continue;
+        }
+        const Json& author = authorship["author"];
+        std::string author_id = GetString(author, "id");
+        if (author_id.empty() || !seen_in_work.insert(author_id).second) {
+          continue;
+        }
+        domain::Author parsed{.openalex_id = std::move(author_id),
+                              .name = GetString(author, "display_name"),
+                              .institution_name = ""};
+        if (authorship.contains("institutions") &&
+            authorship["institutions"].is_array()) {
+          for (const Json& institution : authorship["institutions"]) {
+            if (institution.is_object()) {
+              parsed.institution_name = GetString(institution, "display_name");
+              break;
+            }
+          }
+        }
+        record.work.author_ids.push_back(parsed.openalex_id);
+        record.authors.push_back(std::move(parsed));
+      }
+    }
+    return record;
+  } catch (const Json::exception& error) {
+    return MakeError(Errc::kParse, "invalid OpenAlex work: {}", error.what());
+  }
+}
+
 Result<std::vector<domain::Work>> ParseWorks(
     std::string_view body,
     const std::unordered_set<std::string>& selected_authors) {
@@ -132,30 +205,7 @@ Result<std::vector<domain::Work>> ParseWorks(
       continue;
     }
 
-    domain::Work work{};
-    work.openalex_id = GetString(item, "id");
-    work.title = GetString(item, "title");
-    work.year = GetInt(item, "publication_year");
-
-    if (item.contains("topics") && item["topics"].is_array()) {
-      for (const Json& topic_json : item["topics"]) {
-        if (!topic_json.is_object()) {
-          continue;
-        }
-
-        const std::string topic_id = GetString(topic_json, "id");
-        if (topic_id.empty()) {
-          continue;
-        }
-
-        const bool is_primary =
-            item.contains("primary_topic") &&
-            item["primary_topic"].is_object() &&
-            GetString(item["primary_topic"], "id") == topic_id;
-
-        work.topics.push_back(ParseTopic(topic_json, is_primary));
-      }
-    }
+    domain::Work work = ParseWorkFields(item);
 
     if (work.openalex_id.empty()) {
       continue;

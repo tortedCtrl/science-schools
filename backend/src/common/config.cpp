@@ -159,6 +159,10 @@ Result<Config> Config::Load() {
     config.openalex_mailto = EnvString("OPENALEX_MAILTO");
     config.openalex_api_key = EnvString("OPENALEX_API_KEY");
 
+    config.openrouter_api_key = EnvString("OPENROUTER_API_KEY");
+    config.openrouter_model = EnvString("OPENROUTER_MODEL", "openai/gpt-4o-mini");
+    config.openrouter_base_url = EnvString("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1");
+
     OverrideStringFromEnv(config.log_level, "LOG_LEVEL");
     OverrideStringFromEnv(config.backend_host, "BACKEND_HOST");
     OverrideStringFromEnv(config.frontend_port, "FRONTEND_PORT");

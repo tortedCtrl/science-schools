@@ -185,7 +185,11 @@ GraphRepository::GetArticleTopicInputs() {
         input.article.topics.push_back(
             {.topic_id = topic_id,
              .name = row.get<std::string>(5),
-             .score = row.get<double>(6)});
+             .score = row.get<double>(6),
+             .is_primary = false,
+             .subfield = {},
+             .field = {},
+             .domain = {}});
       }
     }
 

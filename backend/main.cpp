@@ -22,11 +22,12 @@
 #include "service/ingest_service.hpp"
 #include "service/openalex_ingest_source.hpp"
 #include "service/query_service.hpp"
+#include "service/ai_service.hpp"
 
 namespace {
 
 void SetCorsHeaders(httplib::Response& response) {
-  response.set_header("Access-Control-Allow-Methods", "GET, OPTIONS");
+  response.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   response.set_header("Access-Control-Allow-Headers", "Content-Type, Accept");
 }
 
@@ -63,6 +64,8 @@ int main() {
   schools::service::QueryService query_service(
     author_repository, graph_repository, community_repository);
 
+  schools::service::AIService ai_service(*config);
+
   schools::repository::IngestRepository ingest_repository(database);
   schools::service::OpenAlexIngestSource ingest_source(*config);
   schools::service::IngestService ingest_service(
@@ -82,7 +85,7 @@ int main() {
   }
 
   httplib::Server server;
-  schools::api::RegisterRoutes(server, query_service);
+  schools::api::RegisterRoutes(server, query_service, ai_service);
 
   const std::string frontend_port = config->frontend_port;
   server.set_post_routing_handler(

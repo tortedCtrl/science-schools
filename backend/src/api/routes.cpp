@@ -3,16 +3,22 @@
 #include <spdlog/spdlog.h>
 
 #include <charconv>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <system_error>
+#include <nlohmann/json.hpp>
 
+#include "service/ai_service.hpp"
 #include "common/error.hpp"
 
 namespace schools::api {
 namespace {
 
 constexpr const char* kJsonContentType = "application/json";
+constexpr std::size_t kMaxSummaryGraphBytes = std::size_t{10} * 1024 * 1024;
 
 void SendJson(httplib::Response& response, const std::string& body,
               int status = 200) {
@@ -49,7 +55,7 @@ void SendBody(httplib::Response& response, const Result<std::string>& body) {
 
 }  // namespace
 
-void RegisterRoutes(httplib::Server& server, service::QueryService& query) {
+void RegisterRoutes(httplib::Server& server, service::QueryService& query, service::AIService& ai) {
   server.Get("/api/v1/health",
              [](const httplib::Request&, httplib::Response& response) {
                SendJson(response, R"({"status":"ok"})");
@@ -74,6 +80,128 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query) {
                         )
                     );
                 });
+  server.Post("/ai/summary",
+            [&ai](const httplib::Request& request,
+                          httplib::Response& response) {
+              if (request.body.size() > kMaxSummaryGraphBytes) {
+                SendJson(response, R"({"error":"graph payload is too large"})",
+                         413);
+                return;
+              }
+
+              nlohmann::json graph;
+              try {
+                graph = nlohmann::json::parse(request.body);
+              } catch (const nlohmann::json::exception&) {
+                SendJson(response,
+                         R"({"error":"invalid graph JSON"})",
+                         400);
+                return;
+              }
+
+              if (!graph.is_object() ||
+                  !graph.contains("algorithm") ||
+                  !graph["algorithm"].is_string() ||
+                  !graph.contains("nodes") ||
+                  !graph["nodes"].is_array() ||
+                  !graph.contains("links") ||
+                  !graph["links"].is_array()) {
+                SendJson(response,
+                         R"({"error":"graph must contain algorithm, nodes, and links"})",
+                         400);
+                return;
+              }
+
+              const std::string algorithm =
+                  graph["algorithm"].get<std::string>();
+              if (algorithm != "leiden" && algorithm != "bigclam") {
+                SendJson(response,
+                         R"({"error":"invalid algorithm"})",
+                         400);
+                return;
+              }
+
+              auto summary = ai.GenerateSummary(request.body);
+
+              if (!summary) {
+                SendError(response, summary.error());
+                return;
+              }
+
+              const nlohmann::json result = {
+                  {"summary", *summary}
+              };
+
+              SendJson(response, result.dump());
+            });
+  server.Options("/ai/summary",
+               [](const httplib::Request&,
+                  httplib::Response& response) {
+                 response.status = 204;
+               });
+
+  server.Get("/authors/by-topic",
+             [&query](const httplib::Request& request,
+                      httplib::Response& response) {
+               if (!request.has_param("topic_id")) {
+                 SendJson(response, R"({"error":"topic_id is required"})", 400);
+                 return;
+               }
+               const auto parse_optional = [&](const char* key,
+                                               std::int32_t& result) {
+                 if (!request.has_param(key)) {
+                   return true;
+                 }
+                 const std::string text = request.get_param_value(key);
+                 const auto [ptr, error] =
+                     std::from_chars(text.data(), text.data() + text.size(),
+                                     result);
+                 return error == std::errc{} &&
+                        ptr == text.data() + text.size();
+               };
+               std::int32_t min_articles = 1;
+               std::int32_t limit = 50;
+               std::int32_t offset = 0;
+               std::int32_t year_from = 0;
+               std::int32_t year_to = 0;
+               std::int32_t min_collaborators = 0;
+               if (!parse_optional("min_articles", min_articles) ||
+                   !parse_optional("limit", limit) ||
+                   !parse_optional("offset", offset) ||
+                   !parse_optional("year_from", year_from) ||
+                   !parse_optional("year_to", year_to) ||
+                   !parse_optional("min_collaborators", min_collaborators)) {
+                 SendJson(response, R"({"error":"invalid numeric parameter"})",
+                          400);
+                 return;
+               }
+               const std::string organization =
+                   request.has_param("organization")
+                       ? request.get_param_value("organization") : "";
+               const std::string author_name =
+                   request.has_param("name")
+                       ? request.get_param_value("name") : "";
+               double min_score = 0.0;
+               if (request.has_param("min_score")) {
+                 const std::string score = request.get_param_value("min_score");
+                 char* end = nullptr;
+                 min_score = std::strtod(score.c_str(), &end);
+                 if (score.empty() || end != score.c_str() + score.size() ||
+                     !std::isfinite(min_score)) {
+                   SendJson(response, R"({"error":"invalid min_score"})", 400);
+                   return;
+                 }
+               }
+               const std::string sort = request.has_param("sort")
+                   ? request.get_param_value("sort") : "articles";
+               SendBody(response, query.ListAuthorsByTopicJson(
+                                      request.get_param_value("topic_id"),
+                                      organization, author_name,
+                                      min_articles, limit, offset,
+                                      year_from, year_to, min_score,
+                                      min_collaborators, sort));
+             });
+
   server.Options("/authors",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
@@ -95,6 +223,10 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query) {
                    response.status = 204;
                  });
   server.Options(R"(/communities/(leiden|bigclam)/(\d+)/topics)",
+                 [](const httplib::Request&, httplib::Response& response) {
+                   response.status = 204;
+                 });
+  server.Options("/authors/by-topic",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
                  });

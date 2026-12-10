@@ -2,12 +2,17 @@
 import { useCallback } from 'react';
 
 import { api } from '../api';
+import type { SerializableGraph } from '../utils/graph';
 
 export type CommunityTopic = {
     topic_id: string;
     name: string;
     weight: number;
     article_count: number;
+};
+
+export type SummaryResponse = {
+    summary: string;
 };
 
 export type ApiGraphNode = {
@@ -38,6 +43,7 @@ export type GraphNode = {
     type: 'person';
     location: 'RU' | 'INT';
     info?: string;
+    weighted_degree: number;
     val: number;
 };
 
@@ -91,6 +97,7 @@ export function useGraph(
                     type: 'person' as const,
                     location: (node.institution_name ? 'RU' : 'INT') as 'RU' | 'INT',
                     info: node.institution_name ?? undefined,
+                    weighted_degree: node.weighted_degree,
                     val: 1,
                 };
             });
@@ -124,7 +131,6 @@ export function useCommunityTopics(
         return response.data;
     }, [algorithm, communityId]);
 }
-
 
 export async function fetchNeighborhood(
     algorithm: 'leiden' | 'bigclam',
@@ -177,6 +183,7 @@ export async function fetchNeighborhood(
             type: 'person',
             location: node.institution_name ? 'RU' : 'INT',
             info: node.institution_name ?? undefined,
+            weighted_degree: node.weighted_degree,
             val: 1,
         };
     });
@@ -213,5 +220,119 @@ export async function searchAuthors(
         throw new Error('Некорректный ответ поиска авторов');
     }
 
+    return response.data;
+}
+
+export function useGenerateSummary(): (
+    graph: SerializableGraph
+) => Promise<string> {
+    return useCallback(async (graph) => {
+        const response = await api.post<SummaryResponse>(
+            '/ai/summary',
+            graph
+        );
+        if (typeof response.data?.summary !== 'string' || !response.data.summary.trim()) {
+            throw new Error('Backend returned an empty summary.');
+        }
+        return response.data.summary;
+    }, []);
+}
+
+// Search by the scientific topics already stored in PostgreSQL.
+export type TopicInfo = {
+    topic_id: string;
+    topic_name: string;
+    article_count: number;
+};
+
+export type TopicClusterAuthor = {
+    author_id: number;
+    openalex_id: string;
+    name: string;
+};
+
+export type TopicCluster = {
+    community_id: number;
+    member_count: number;
+    topic_weight: number;
+    topic_article_count: number;
+    authors: TopicClusterAuthor[];
+};
+
+export async function fetchTopics(): Promise<TopicInfo[]> {
+    const response = await api.get<TopicInfo[]>('/topics');
+    if (!Array.isArray(response.data)) {
+        throw new Error('Сервер вернул некорректный список тем');
+    }
+    return response.data;
+}
+
+export async function fetchClustersByTopic(
+    algorithm: 'leiden' | 'bigclam',
+    topicId: string
+): Promise<TopicCluster[]> {
+    const response = await api.get<TopicCluster[]>(
+        `/clusters/${algorithm}/topics`,
+        { params: { topic_id: topicId } }
+    );
+    if (!Array.isArray(response.data)) {
+        throw new Error('Сервер вернул некорректный список кластеров');
+    }
+    return response.data;
+}
+
+
+// Search authors by their own publications with the selected topic.
+export type TopicAuthor = {
+    author_id: number;
+    openalex_id: string;
+    name: string;
+    institution_name: string | null;
+    article_count: number;
+    last_year: number | null;
+};
+
+export type TopicAuthorsPage = {
+    items: TopicAuthor[];
+    has_more: boolean;
+    limit: number;
+    offset: number;
+};
+
+export async function fetchAuthorsByTopic(
+    topicId: string,
+    filters: {
+        organization: string;
+        name: string;
+        minArticles: number;
+        yearFrom: number;
+        yearTo: number;
+        minScore: number;
+        minCollaborators: number;
+        sort: 'articles' | 'recent' | 'name';
+        limit: number;
+        offset: number;
+    }
+): Promise<TopicAuthorsPage> {
+    const response = await api.get<TopicAuthorsPage>(
+        '/authors/by-topic',
+        { params: {
+            topic_id: topicId,
+            organization: filters.organization,
+            name: filters.name,
+            min_articles: filters.minArticles,
+            year_from: filters.yearFrom,
+            year_to: filters.yearTo,
+            min_score: filters.minScore,
+            min_collaborators: filters.minCollaborators,
+            sort: filters.sort,
+            limit: filters.limit,
+            offset: filters.offset,
+        } }
+    );
+    if (!Array.isArray(response.data?.items) ||
+        typeof response.data?.has_more !== 'boolean') {
+        throw new Error('Сервер вернул некорректный список авторов по теме');
+    }
     return response.data;
 }

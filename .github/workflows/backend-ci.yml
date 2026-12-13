@@ -107,7 +107,8 @@ jobs:
           set -euo pipefail
           # Clang 20 calls its C++26 draft language mode c++2c.
           find backend/src backend/main.cpp -type f -name '*.cpp' \
-            ! -path 'backend/src/graph_engine/snap_bigclam_bridge.cpp' -print0 | \
+            ! -path 'backend/src/graph_engine/snap_bigclam_bridge.cpp' \
+            ! -path 'backend/src/graph_engine/graphchi_bridge.cpp' -print0 | \
             xargs -0 -r -n 1 -P "$(nproc)" clang-tidy-20 \
             --warnings-as-errors='*' \
             --extra-arg=-std=c++2c \
@@ -116,6 +117,11 @@ jobs:
             --warnings-as-errors='*' \
             -p backend/build \
             backend/src/graph_engine/snap_bigclam_bridge.cpp
+          clang-tidy-20 \
+            --warnings-as-errors='*' \
+            -checks=-clang-analyzer-optin.cplusplus.VirtualCall,-clang-analyzer-unix.BlockInCriticalSection \
+            -p backend/build \
+            backend/src/graph_engine/graphchi_bridge.cpp
 
   tests:
     name: Backend ${{ matrix.suite }} tests

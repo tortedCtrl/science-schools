@@ -82,7 +82,7 @@ int main() {
   }
 
   httplib::Server server;
-  schools::api::RegisterRoutes(server, query_service);
+  schools::api::RegisterRoutes(server, query_service, *config);
 
   const std::string frontend_port = config->frontend_port;
   server.set_post_routing_handler(

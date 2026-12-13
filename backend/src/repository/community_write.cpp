@@ -62,6 +62,8 @@ void InsertCommunityTopics(soci::session& sql,
   }
 }
 
+}  // namespace
+
 void InsertMemberships(soci::session& sql,
                        std::span<const domain::Membership> memberships,
                        std::int64_t run_id) {
@@ -94,8 +96,6 @@ void InsertMemberships(soci::session& sql,
     statement.execute(true);
   }
 }
-
-}  // namespace
 
 std::int64_t SaveCommunityResults(
     soci::session& sql, std::string_view algorithm,

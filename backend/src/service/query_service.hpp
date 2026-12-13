@@ -25,7 +25,8 @@ class QueryService {
   Result<std::string> ListAuthorsJson();
   Result<std::string> GetAuthorCardJson(std::int32_t author_id);
   Result<std::string> ListEdgesJson();
-  Result<std::string> GetGraphJson(std::string_view algorithm = "leiden");
+  Result<std::string> GetGraphJson(std::string_view algorithm = "leiden",
+                                   bool preview = false);
   Result<std::string> ListCommunitiesJson(std::string_view algorithm);
   Result<std::string> ListCommunityTopicsJson(std::string_view algorithm,
                                               std::int32_t community_id);

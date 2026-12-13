@@ -5,6 +5,7 @@
 #include <span>
 #include <string_view>
 
+#include "common/config.hpp"
 #include "common/error.hpp"
 #include "domain/db/article.hpp"
 #include "domain/db/author.hpp"
@@ -12,13 +13,14 @@
 #include "domain/db/community_topic.hpp"
 #include "domain/db/edge.hpp"
 #include "domain/db/membership.hpp"
+#include "domain/internal/ingest_result.hpp"
+#include "graph_engine/graphchi_wrapper.hpp"
+#include "openalex/snapshot_manifest.hpp"
 
 namespace schools::repository {
 
 // AnyAny generates CRTP plugins with public constructors.
 // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
-anyany_method_n(ClearImportDataMethod, ClearImportData,
-                (&self) requires(self.ClearImportData())->Status);
 anyany_method_n(SaveGraphMethod, SaveGraph,
                 (&self, std::span<const domain::Author> authors,
                  std::span<const domain::Edge> edges,
@@ -37,18 +39,29 @@ anyany_method_n(
      std::span<const domain::Membership> leiden,
      std::span<const domain::CommunityTopic> leiden_topics,
      std::span<const domain::Membership> bigclam,
-     std::span<const domain::CommunityTopic>
-         bigclam_topics) requires(self.PublishSnapshot(release_date,
+     std::span<const domain::CommunityTopic> bigclam_topics,
+     const graph::GraphChiOptions& options, Algorithms algorithms) requires(self.PublishSnapshot(release_date,
                                                        download_percent,
                                                        authors, edges, articles,
                                                        links, leiden,
                                                        leiden_topics, bigclam,
-                                                       bigclam_topics))
+                                                       bigclam_topics, options, algorithms))
         ->Status);
+anyany_method_n(
+    ReplaceGraphFromSnapshotMethod, ReplaceGraphFromSnapshot,
+    (&self, const openalex::SnapshotSelection& selection, double percent,
+     const graph::GraphChiOptions& options, std::size_t workers)
+        requires(self.ReplaceGraphFromSnapshot(selection, percent, options, workers))
+        ->Result<domain::SnapshotImportResult>);
+anyany_method_n(
+    ClusterGraphChiMethod, ClusterGraphChi,
+    (&self, const graph::GraphChiOptions& options)
+        requires(self.ClusterGraphChi(options))->Result<domain::IngestResult>);
 
 // NOLINTEND(bugprone-crtp-constructor-accessibility)
 
 using AnyIngestRepository =
-    aa::any_with<ClearImportDataMethod, SaveGraphMethod, PublishSnapshotMethod>;
+    aa::any_with<SaveGraphMethod, PublishSnapshotMethod,
+                 ReplaceGraphFromSnapshotMethod, ClusterGraphChiMethod>;
 
 }  // namespace schools::repository

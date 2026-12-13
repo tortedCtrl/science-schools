@@ -1,7 +1,7 @@
 // src/components/SearchPanel/SearchPanel.types.ts
 
 export type ColorMode = 'type' | 'geo';
-export type AlgorithmMode = 'leiden' | 'bigclam';
+export type AlgorithmMode = 'leiden' | 'bigclam' | 'graphchi';
 
 export interface SearchPanelProps {
   searchName: string;
@@ -28,6 +28,8 @@ export interface SearchPanelProps {
   highlightCluster: boolean;
   onToggleHighlightCluster: () => void;
 
+  algorithms: AlgorithmMode[];
+  preview: boolean;
   algorithmMode: AlgorithmMode;
   onAlgorithmModeChange: (mode: AlgorithmMode) => void;
 

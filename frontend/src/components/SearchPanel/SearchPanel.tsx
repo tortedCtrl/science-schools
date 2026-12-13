@@ -18,6 +18,8 @@ export function SearchPanel({
   setColorMode,
   highlightCluster,
   onToggleHighlightCluster,
+  algorithms,
+  preview,
   algorithmMode,
   onAlgorithmModeChange,
   leftOpen,
@@ -53,24 +55,16 @@ export function SearchPanel({
         <div className="form-group">
           <label>Алгоритм сообществ:</label>
           <div className="radio-group">
-            <button
-              type="button"
-              className={`btn-toggle ${
-                algorithmMode === 'leiden' ? 'active' : ''
-              }`}
-              onClick={() => onAlgorithmModeChange('leiden')}
-            >
-              Leiden
-            </button>
-            <button
-              type="button"
-              className={`btn-toggle ${
-                algorithmMode === 'bigclam' ? 'active' : ''
-              }`}
-              onClick={() => onAlgorithmModeChange('bigclam')}
-            >
-              BigCLAM
-            </button>
+            {algorithms.map(mode => (
+              <button
+                key={mode}
+                type="button"
+                className={`btn-toggle ${algorithmMode === mode ? 'active' : ''}`}
+                onClick={() => onAlgorithmModeChange(mode)}
+              >
+                {{ leiden: 'Leiden', bigclam: 'BigCLAM', graphchi: 'GraphChi LPA' }[mode]}
+              </button>
+            ))}
           </div>
         </div>
         <form onSubmit={onSubmit}>
@@ -96,7 +90,7 @@ export function SearchPanel({
                 checked={showAll}
                 onChange={(e) => onShowAllChange(e.target.checked)}
               />
-              Показать граф полностью
+              {preview ? 'Обзор первых 1000 авторов' : 'Показать граф полностью'}
             </label>
           </div>
 

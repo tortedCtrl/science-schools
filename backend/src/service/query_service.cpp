@@ -1,5 +1,4 @@
 #include "service/query_service.hpp"
-#include "graph_engine/neighborhood_bfs.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <nlohmann/json.hpp>
@@ -21,6 +20,8 @@ std::string_view AlgorithmName(domain::CommunityAlgorithm algorithm) {
       return "leiden";
     case domain::CommunityAlgorithm::kBigClam:
       return "bigclam";
+    case domain::CommunityAlgorithm::kGraphChi:
+      return "graphchi";
   }
   return "leiden";
 }
@@ -266,6 +267,12 @@ Result<std::string> QueryService::ListEdgesJson() {
 }
 
 std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, std::string_view algorithm) {
+  auto algorithm_value = domain::CommunityAlgorithm::kLeiden;
+  if (algorithm == "bigclam") {
+    algorithm_value = domain::CommunityAlgorithm::kBigClam;
+  } else if (algorithm == "graphchi") {
+    algorithm_value = domain::CommunityAlgorithm::kGraphChi;
+  }
   std::unordered_map<std::int32_t,
                      std::vector<domain::CommunityMembershipDto>>
       memberships_by_author;
@@ -275,10 +282,7 @@ std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, st
   }
 
   domain::GraphResponseDto response{
-                                    .algorithm =
-                                        algorithm == "bigclam"
-                                            ? domain::CommunityAlgorithm::kBigClam
-                                            : domain::CommunityAlgorithm::kLeiden,
+                                    .algorithm = algorithm_value,
                                     .nodes = {},
                                     .links = {}};
   response.nodes.reserve(graph_data.nodes.size());
@@ -304,8 +308,8 @@ std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, st
   return GraphJson(response).dump();
 }
 
-Result<std::string> QueryService::GetGraphJson(std::string_view algorithm) {
-  auto full = graph_.GetGraph(algorithm);
+Result<std::string> QueryService::GetGraphJson(std::string_view algorithm, bool preview) {
+  auto full = graph_.GetGraph(algorithm, {.root = {}, .cap = preview ? 1000U : 0U});
   if (!full) {
     return std::unexpected(full.error());
   }
@@ -405,7 +409,7 @@ Result<std::string> QueryService::GetNeighborhoodJson(
     std::size_t v_cap
 ) {
     if ((algorithm != "leiden" &&
-         algorithm != "bigclam") ||
+         algorithm != "bigclam" && algorithm != "graphchi") ||
         author_id < 0 ||
         depth < 0 || depth > 3 ||
         v_cap == 0 || v_cap > 1000) {
@@ -416,33 +420,14 @@ Result<std::string> QueryService::GetNeighborhoodJson(
         );
     }
 
-    auto full = graph_.GetGraph(algorithm);
-
-    if (!full) {
-        return std::unexpected(full.error());
+    auto graph = graph_.GetGraph(algorithm, {author_id, depth, v_cap});
+    if (!graph) {
+        return std::unexpected(graph.error());
     }
-
-    const bool exists = std::any_of(
-        full->nodes.begin(),
-        full->nodes.end(),
-        [author_id](const auto& node) {
-            return node.id == author_id;
-        }
-    );
-
-    if (!exists) {
-        return MakeError(
-            Errc::kNotFound,
-            "author {} not found",
-            author_id
-        );
+    if (graph->nodes.empty()) {
+        return MakeError(Errc::kNotFound, "author {} not found", author_id);
     }
-
-    auto result = graph::NeighborhoodBfs(
-        *full, author_id, depth, v_cap
-    );
-
-    return SerializeGraph(result, algorithm);
+    return SerializeGraph(*graph, algorithm);
 }
 
 

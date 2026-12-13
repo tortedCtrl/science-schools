@@ -26,7 +26,7 @@ export type ApiGraphLink = {
 };
 
 export type ApiGraphResponse = {
-    algorithm: 'leiden' | 'bigclam';
+    algorithm: 'leiden' | 'bigclam' | 'graphchi';
     nodes: ApiGraphNode[] | null;
     links: ApiGraphLink[] | null;
 };
@@ -55,11 +55,13 @@ export type GraphResponse = {
 };
 
 export function useGraph(
-    algorithm: 'leiden' | 'bigclam'
-): () => Promise<GraphResponse> {
-    return useCallback(async (): Promise<GraphResponse> => {
+    algorithm: 'leiden' | 'bigclam' | 'graphchi',
+    preview = false
+): (signal?: AbortSignal) => Promise<GraphResponse> {
+    return useCallback(async (signal?: AbortSignal): Promise<GraphResponse> => {
         const res = await api.get<ApiGraphResponse | null>('/graph', {
-            params: { algorithm },
+            signal,
+            params: { algorithm, preview: preview ? 1 : undefined },
         });
         const data = res.data;
         if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.links)) {
@@ -109,11 +111,11 @@ export function useGraph(
                 isHidden: false,
             }));
         return { nodes, links, memberships };
-    }, [algorithm]);
+    }, [algorithm, preview]);
 }
 
 export function useCommunityTopics(
-    algorithm: 'leiden' | 'bigclam',
+    algorithm: 'leiden' | 'bigclam' | 'graphchi',
     communityId: number | null
 ): () => Promise<CommunityTopic[]> {
     return useCallback(async () => {
@@ -127,7 +129,7 @@ export function useCommunityTopics(
 
 
 export async function fetchNeighborhood(
-    algorithm: 'leiden' | 'bigclam',
+    algorithm: 'leiden' | 'bigclam' | 'graphchi',
     authorId: number,
     depth: number,
     cap: number

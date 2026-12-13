@@ -27,6 +27,7 @@ class IngestService {
   Result<domain::IngestResult> RunSnapshot(
       const openalex::SnapshotSelection& selection);
   Result<domain::IngestResult> RunFromDatabase();
+  Result<domain::IngestResult> RunFromDatabase(Algorithms selected);
 
  private:
   const Config& config_;

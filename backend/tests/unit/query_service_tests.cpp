@@ -14,6 +14,7 @@
 #include "common/error.hpp"
 #include "domain/models.hpp"
 #include "service/query_service.hpp"
+#include "graph_engine/neighborhood_bfs.hpp"
 
 namespace {
 
@@ -73,9 +74,12 @@ struct FakeGraph {
   [[nodiscard]] Result<std::vector<Edge>> ListEdges() const {
     return edges_result;
   }
-  Result<GraphData> GetGraph(std::string_view algorithm) {
+  Result<GraphData> GetGraph(std::string_view algorithm, schools::domain::GraphScope scope) {
     ++graph_calls;
     last_algorithm = algorithm;
+    if (scope.root && graph_result) {
+      return schools::graph::NeighborhoodBfs(*graph_result, *scope.root, scope.depth, scope.cap);
+    }
     return graph_result;
   }
   Result<std::vector<ArticleTopicInput>> GetArticleTopicInputs() {

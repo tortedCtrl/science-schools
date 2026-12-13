@@ -15,12 +15,19 @@ namespace schools::repository {
 namespace {
 
 constexpr std::string_view kWeightedDegreeCte = R"sql(
-  WITH weighted_degrees AS (
-    SELECT author_id, SUM(weight) AS weighted_degree
+  WITH article_sizes AS (
+    SELECT article_id, COUNT(*) - 1 AS coauthors
+    FROM author_to_article
+    WHERE NOT EXISTS (SELECT 1 FROM coauthorship_edges)
+    GROUP BY article_id
+  ), weighted_degrees AS (
+    SELECT author_id, SUM(weight)::bigint AS weighted_degree
     FROM (
       SELECT source_author_id AS author_id, weight FROM coauthorship_edges
       UNION ALL
       SELECT target_author_id AS author_id, weight FROM coauthorship_edges
+      UNION ALL
+      SELECT author_id, coauthors FROM author_to_article JOIN article_sizes USING (article_id)
     ) AS incident_edges
     GROUP BY author_id
   )

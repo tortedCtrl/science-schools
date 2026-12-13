@@ -4,6 +4,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { api } from './api';
 import * as d3 from 'd3-force';
 import {
     useCommunityTopics,
@@ -53,11 +54,10 @@ const FROZEN_RELEASE_MS = 3500;
 const STABILIZE_FRAMES = 10;
 
 export default function App() {
-  const fetchLeidenData = useGraph('leiden');
-  const fetchBigClamData = useGraph('bigclam');
-
-  const [algorithmMode, setAlgorithmMode] =
-  useState<AlgorithmMode>('leiden');
+  const [algorithmMode, setAlgorithmMode] = useState<AlgorithmMode>('leiden');
+  const [algorithms, setAlgorithms] = useState<AlgorithmMode[]>([]);
+  const [preview, setPreview] = useState(false);
+  const fetchGraph = useGraph(algorithmMode, preview);
 
   const [searchName, setSearchName] = useState('');
   const [showAll, setShowAll] = useState(true);
@@ -216,36 +216,28 @@ export default function App() {
     };
   }, [algorithmMode]);
 
-  const reloadLeidenGraph = async (): Promise<{
-    nodes: any[];
-    links: any[];
-  }> => {
-    setLoading(true);
-    setGraphStatus('loading');
-    try {
-      const data = await fetchLeidenData();
-      const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
-      const links = Array.isArray(data?.links) ? data.links : [];
-      const full = { nodes, links };
-      setFullGraphData(full);
-      setGraphData(full);
-      setSelectedNode(null);
-      setGraphStatus(full.nodes.length === 0 ? 'empty' : 'ready');
-      return full;
-    } catch (error) {
-      console.error('Leiden graph API error:', error);
-      const empty = { nodes: [], links: [] };
-      setFullGraphData(empty);
-      setGraphData(empty);
-      setGraphStatus('error');
-      return empty;
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get<{ algorithms: AlgorithmMode[]; preview: boolean }>('/graph/options', { signal })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        setAlgorithmMode(data.algorithms[0]);
+        setAlgorithms(data.algorithms);
+        setPreview(data.preview);
+      })
+      .catch(() => {
+        if (signal.aborted) return;
+        setLoading(false);
+        setGraphStatus('error');
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
+    if (!algorithms.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function loadMode() {
       setLoading(true);
@@ -255,36 +247,36 @@ export default function App() {
       positionCacheRef.current.clear();
 
       try {
-        if (algorithmMode === 'leiden') {
-          await reloadLeidenGraph();
-          return;
+        const { memberships, nodes, links } = await fetchGraph(signal);
+        if (signal.aborted) return;
+        const graph = { nodes, links };
+        if (algorithmMode !== 'bigclam') {
+          setFullGraphData(graph);
+          setGraphData(graph);
+        } else {
+          setMemberships(memberships);
+          setExpandedCommunities(new Set());
+          setRawGraph(graph);
         }
-
-        const { memberships: membershipMap, nodes, links } =
-        await fetchBigClamData();
-        if (!isMounted) return;
-
-        setMemberships(membershipMap);
-        setExpandedCommunities(new Set());
-        setRawGraph({ nodes, links });
-        setGraphStatus(
-          nodes.length === 0 || membershipMap.size === 0 ? 'empty' : 'ready'
-        );
+        const empty = !nodes.length || (algorithmMode === 'bigclam' && !memberships.size);
+        setGraphStatus(empty ? 'empty' : 'ready');
       } catch (error) {
-        console.error('BigCLAM graph error:', error);
+        if (signal.aborted) return;
+        console.error(algorithmMode, 'graph error', error);
+        const empty = { nodes: [], links: [] };
+        setFullGraphData(empty);
+        setGraphData(empty);
         setMemberships(new Map());
-        setRawGraph({ nodes: [], links: [] });
+        setRawGraph(empty);
         setGraphStatus('error');
       } finally {
-        if (isMounted) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     }
 
     loadMode();
-    return () => {
-      isMounted = false;
-    };
-  }, [algorithmMode, fetchBigClamData]);
+    return () => controller.abort();
+  }, [algorithmMode, algorithms, fetchGraph]);
 
   const displayBigClamGraph = useHierarchicalGraph(
     rawGraph,
@@ -739,6 +731,8 @@ export default function App() {
         setColorMode={setColorMode}
         highlightCluster={highlightCluster}
         onToggleHighlightCluster={toggleHighlightCluster}
+        algorithms={algorithms}
+        preview={preview}
         algorithmMode={algorithmMode}
         onAlgorithmModeChange={(mode) => {
           if (mode === algorithmMode) return;
@@ -863,8 +857,8 @@ export default function App() {
     )}
     {!loading && graphStatus === 'empty' && (
       <div className="graph-status graph-status-empty">
-      {algorithmMode === 'bigclam'
-        ? 'Результаты BigCLAM ещё не рассчитаны или отсутствуют'
+      {algorithmMode !== 'leiden'
+        ? `Результаты ${algorithmMode === 'bigclam' ? 'BigCLAM' : 'GraphChi'} ещё не рассчитаны или отсутствуют`
     : 'Данные отсутствуют или ещё обрабатываются сервером'}
     </div>
     )}

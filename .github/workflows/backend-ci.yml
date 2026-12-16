@@ -23,6 +23,7 @@ jobs:
     env:
       VCPKG_ROOT: /opt/vcpkg
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      VCPKG_BUILD_TYPE: "release"
 
     steps:
       - name: Check out repository
@@ -86,6 +87,7 @@ jobs:
         run: >-
           cmake -S backend -B backend/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
           -DBUILD_TESTING=OFF
@@ -156,6 +158,7 @@ jobs:
     env:
       VCPKG_ROOT: /opt/vcpkg
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      VCPKG_BUILD_TYPE: "release"
       OMP_NUM_THREADS: "1"
       SCIENCE_TEST_DATABASE: ${{ matrix.suite == 'integration' && 'host=postgres port=5432 dbname=science_schools_test user=science_test password=test_password connect_timeout=10' || '' }}
 
@@ -203,6 +206,7 @@ jobs:
         run: >-
           cmake -S backend -B backend/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
           -DBUILD_TESTING=ON

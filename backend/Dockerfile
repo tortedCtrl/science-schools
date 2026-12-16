@@ -1,6 +1,6 @@
 FROM gcc:15.1-bookworm AS builder
 
-ENV DEBIAN_FRONTEND=noninteractive VCPKG_ROOT=/opt/vcpkg VCPKG_FORCE_SYSTEM_BINARIES=1
+ENV DEBIAN_FRONTEND=noninteractive VCPKG_ROOT=/opt/vcpkg VCPKG_FORCE_SYSTEM_BINARIES=1 VCPKG_BUILD_TYPE=release
 
 # bookworm ships CMake 3.25, so take a newer one from backports.
 RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
@@ -33,6 +33,7 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
     echo "cmake_minimum_required(VERSION 3.30)\nproject(dummy LANGUAGES C CXX)" > CMakeLists.txt \
     && cmake -G Ninja -B build -S . \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja \
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
 RUN git clone --depth 1 https://github.com/snap-stanford/snap.git /opt/snap \
@@ -44,6 +45,7 @@ COPY . .
 RUN --mount=type=cache,target=/root/.ccache \
     cmake -G Ninja -B build -S . \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja \
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
         -DSTATIC_RUNTIME=ON \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \

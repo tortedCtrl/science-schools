@@ -26,81 +26,92 @@ openalex::ClientOptions OpenAlexIngestSource::ClientOptions() const {
 
 Result<std::vector<domain::Author>> OpenAlexIngestSource::LoadAuthors() {
   const int page_size = std::max(config_.ingest_author_page_size, 1);
-  const int page_count =
-      std::max((config_.ingest_max_authors + page_size - 1) / page_size, 1);
-
-  std::vector<std::vector<domain::Author>> pages(
-      static_cast<std::size_t>(page_count));
-  std::atomic<int> next_page{0};
-  std::atomic<int> completed_pages{0};
-  std::atomic<bool> failed{false};
-  std::mutex error_mutex;
-  std::optional<Error> error;
-
-  const auto record_error = [&](Error value) {
-    failed.store(true);
-    const std::lock_guard<std::mutex> lock(error_mutex);
-    if (!error.has_value()) {
-      error = std::move(value);
-    }
-  };
-
-  const int worker_count = std::min(config_.ingest_concurrency, page_count);
-  std::vector<std::jthread> workers;
-  workers.reserve(static_cast<std::size_t>(worker_count));
-
-  for (int worker = 0; worker < worker_count; ++worker) {
-    workers.emplace_back([&] {
-      openalex::OpenAlexClient client(ClientOptions(), limiter_);
-      while (!failed.load()) {
-        const int page = next_page.fetch_add(1);
-        if (page >= page_count) {
-          return;
-        }
-        auto result = client.FetchAuthorsPage(page + 1, page_size);
-        if (!result) {
-          const Error& fetch_error = result.error();
-          record_error(
-              Error{.code = fetch_error.code,
-                    .message = fmt::format("OpenAlex author page {} failed: {}",
-                                           page + 1, fetch_error.message)});
-          return;
-        }
-        pages[static_cast<std::size_t>(page)] = std::move(*result);
-        const int completed = completed_pages.fetch_add(1) + 1;
-        const int log_interval = std::max(page_count / 10, 1);
-        if (completed == 1 || completed == page_count ||
-            completed % log_interval == 0) {
-          spdlog::info(
-              "Download progress: completed author pages {}/{} (page {}: {} "
-              "authors)",
-              completed, page_count, page + 1,
-              pages[static_cast<std::size_t>(page)].size());
-        }
-      }
-    });
-  }
-  workers.clear();  // jthread destructors join all workers
-
-  if (error.has_value()) {
-    return std::unexpected(std::move(*error));
-  }
-
+  const int sample_size = std::min(config_.ingest_max_authors, 10000);
+  const int pages_per_seed = (sample_size + page_size - 1) / page_size;
   std::vector<domain::Author> authors;
   std::unordered_set<std::string> seen;
   authors.reserve(static_cast<std::size_t>(config_.ingest_max_authors));
-  for (const auto& page : pages) {
-    for (const domain::Author& author : page) {
-      if (authors.size() >=
-          static_cast<std::size_t>(config_.ingest_max_authors)) {
-        return authors;
-      }
-      if (author.openalex_id.empty() ||
-          !seen.insert(author.openalex_id).second) {
-        continue;
-      }
-      authors.push_back(author);
+  int next_seed{1};
+
+  while (authors.size() <
+         static_cast<std::size_t>(config_.ingest_max_authors)) {
+    const int remaining =
+        config_.ingest_max_authors - static_cast<int>(authors.size());
+    const int seed_count = (remaining + sample_size - 1) / sample_size;
+    const int task_count = seed_count * pages_per_seed;
+    std::vector<std::vector<domain::Author>> pages(
+        static_cast<std::size_t>(task_count));
+    std::atomic<int> next_task{0};
+    std::atomic<int> completed_tasks{0};
+    std::atomic<bool> failed{false};
+    std::mutex error_mutex;
+    std::optional<Error> error;
+
+    const int worker_count = std::min(config_.ingest_concurrency, task_count);
+    std::vector<std::jthread> workers;
+    workers.reserve(static_cast<std::size_t>(worker_count));
+    for (int worker = 0; worker < worker_count; ++worker) {
+      workers.emplace_back([&] {
+        openalex::OpenAlexClient client(ClientOptions(), limiter_);
+        while (!failed.load()) {
+          const int task = next_task.fetch_add(1);
+          if (task >= task_count) {
+            return;
+          }
+          const int seed = next_seed + task / pages_per_seed;
+          const int page = task % pages_per_seed + 1;
+          auto result =
+              client.FetchAuthorsSamplePage(sample_size, seed, page, page_size);
+          if (!result) {
+            const Error& fetch_error = result.error();
+            const std::lock_guard<std::mutex> lock(error_mutex);
+            if (!error.has_value()) {
+              error = Error{.code = fetch_error.code,
+                            .message = fmt::format(
+                                "OpenAlex author sample {} page {} failed: {}",
+                                seed, page, fetch_error.message)};
+            }
+            failed.store(true);
+            return;
+          }
+          pages[static_cast<std::size_t>(task)] = std::move(*result);
+          const int completed = completed_tasks.fetch_add(1) + 1;
+          const int log_interval = std::max(task_count / 10, 1);
+          if (completed == 1 || completed == task_count ||
+              completed % log_interval == 0) {
+            spdlog::info("Download progress: completed author pages {}/{}",
+                         completed, task_count);
+          }
+        }
+      });
     }
+    workers.clear();  // jthread destructors join all workers
+
+    if (error.has_value()) {
+      return std::unexpected(std::move(*error));
+    }
+
+    const std::size_t before = authors.size();
+    for (auto& page : pages) {
+      for (domain::Author& author : page) {
+        if (authors.size() ==
+            static_cast<std::size_t>(config_.ingest_max_authors)) {
+          return authors;
+        }
+        if (author.openalex_id.empty() ||
+            !seen.insert(author.openalex_id).second) {
+          continue;
+        }
+        authors.push_back(std::move(author));
+      }
+    }
+    spdlog::info("Download progress: {} unique authors collected",
+                 authors.size());
+    if (authors.size() == before) {
+      return MakeError(Errc::kUnavailable,
+                       "OpenAlex author samples returned no new authors");
+    }
+    next_seed += seed_count;
   }
   return authors;
 }

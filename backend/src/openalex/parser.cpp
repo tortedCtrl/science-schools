@@ -168,7 +168,8 @@ Result<ParsedWork> ParseWorkRecord(const Json& item) {
           continue;
         }
         domain::Author parsed{.openalex_id = std::move(author_id),
-                              .name = GetString(author, "display_name")};
+                              .name = GetString(author, "display_name"),
+                              .institution_name = ""};
         if (authorship.contains("institutions") &&
             authorship["institutions"].is_array()) {
           for (const Json& institution : authorship["institutions"]) {

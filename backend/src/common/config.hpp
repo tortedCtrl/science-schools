@@ -9,6 +9,16 @@ namespace schools {
 
 enum class IngestionSource : std::uint8_t { kApi, kDatabase, kSnapshot };
 
+struct Algorithms {
+  bool leiden{true};
+  bool bigclam{true};
+  bool graphchi{true};
+
+  [[nodiscard]] bool GraphChiOnly() const {
+    return graphchi && !leiden && !bigclam;
+  }
+};
+
 // Runtime settings come from config.json; credentials and deployment-specific
 // network overrides remain in environment variables.
 struct Config {
@@ -32,12 +42,18 @@ struct Config {
   IngestionSource ingestion_source{};
   double snapshot_download_percent{};
   int pipeline_parallelism{};
+  Algorithms algorithms;
+  int graphchi_memory_mb{256};
   int bigclam_communities{};
 
   double openalex_rps{};
   int openalex_max_retries{};
   std::string openalex_mailto;
   std::string openalex_api_key;
+
+  std::string openrouter_api_key;
+  std::string openrouter_model;
+  std::string openrouter_base_url;
 
   static Result<Config> Load();
 };

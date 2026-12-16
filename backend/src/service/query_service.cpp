@@ -1,6 +1,6 @@
 #include "service/query_service.hpp"
-#include "graph_engine/neighborhood_bfs.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -21,6 +21,8 @@ std::string_view AlgorithmName(domain::CommunityAlgorithm algorithm) {
       return "leiden";
     case domain::CommunityAlgorithm::kBigClam:
       return "bigclam";
+    case domain::CommunityAlgorithm::kGraphChi:
+      return "graphchi";
   }
   return "leiden";
 }
@@ -144,6 +146,8 @@ Json ClusterByTopicJson(const domain::ClusterByTopic& cluster) {
   Json value;
   value["community_id"] = cluster.community_id;
   value["member_count"] = cluster.member_count;
+  value["topic_weight"] = cluster.topic_weight;
+  value["topic_article_count"] = cluster.topic_article_count;
   value["authors"] = Json::array();
 
   for (const domain::AuthorInCluster& author : cluster.authors) {
@@ -220,6 +224,58 @@ Result<std::string> QueryService::SearchAuthorsJson(
 }
 
 
+Result<std::string> QueryService::ListAuthorsByTopicJson(
+    std::string_view topic_id, std::string_view organization,
+    std::string_view author_name, std::int32_t min_articles,
+    std::int32_t limit, std::int32_t offset,
+    std::int32_t year_from, std::int32_t year_to, double min_score,
+    std::int32_t min_collaborators, std::string_view sort) {
+  if (topic_id.empty() || topic_id.size() > 200 ||
+      organization.size() > 200 || author_name.size() > 200 ||
+      min_articles < 1 || min_articles > 10000 ||
+      limit < 1 || limit > 100 || offset < 0 || offset > 1000000 ||
+      year_from < 0 || year_from > 2100 ||
+      year_to < 0 || year_to > 2100 ||
+      (year_from != 0 && year_to != 0 && year_from > year_to) ||
+      !std::isfinite(min_score) || min_score < 0.0 || min_score > 1.0 ||
+      min_collaborators < 0 || min_collaborators > 1000000 ||
+      (sort != "articles" && sort != "name" && sort != "recent")) {
+    return MakeError(Errc::kInvalidArgument,
+                     "invalid authors by topic parameters");
+  }
+
+  // Fetch one extra author to detect the existence of the next page.
+  auto matches = authors_.ListAuthorsByTopic(
+      topic_id, organization, author_name, min_articles, limit + 1, offset,
+      year_from, year_to, min_score, min_collaborators, sort);
+  if (!matches) {
+    return std::unexpected(matches.error());
+  }
+
+  const bool has_more = matches->size() > static_cast<std::size_t>(limit);
+  Json items = Json::array();
+  const std::size_t displayed_count =
+      std::min(matches->size(), static_cast<std::size_t>(limit));
+  for (std::size_t index = 0; index < displayed_count; ++index) {
+    const domain::AuthorByTopic& author = (*matches)[index];
+    items.push_back({
+        {"author_id", author.author_id},
+        {"openalex_id", author.openalex_id},
+        {"name", author.name},
+        {"institution_name", author.institution_name
+                                 ? Json(*author.institution_name)
+                                 : Json(nullptr)},
+        {"article_count", author.article_count},
+        {"last_year", author.last_year
+            ? Json(*author.last_year) : Json(nullptr)},
+    });
+  }
+  return Json({{"items", std::move(items)},
+               {"has_more", has_more},
+               {"limit", limit},
+               {"offset", offset}}).dump();
+}
+
 Result<std::string> QueryService::GetAuthorCardJson(std::int32_t author_id)
 {
     auto card = authors_.GetAuthorCard(author_id);
@@ -266,6 +322,12 @@ Result<std::string> QueryService::ListEdgesJson() {
 }
 
 std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, std::string_view algorithm) {
+  auto algorithm_value = domain::CommunityAlgorithm::kLeiden;
+  if (algorithm == "bigclam") {
+    algorithm_value = domain::CommunityAlgorithm::kBigClam;
+  } else if (algorithm == "graphchi") {
+    algorithm_value = domain::CommunityAlgorithm::kGraphChi;
+  }
   std::unordered_map<std::int32_t,
                      std::vector<domain::CommunityMembershipDto>>
       memberships_by_author;
@@ -275,10 +337,7 @@ std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, st
   }
 
   domain::GraphResponseDto response{
-                                    .algorithm =
-                                        algorithm == "bigclam"
-                                            ? domain::CommunityAlgorithm::kBigClam
-                                            : domain::CommunityAlgorithm::kLeiden,
+                                    .algorithm = algorithm_value,
                                     .nodes = {},
                                     .links = {}};
   response.nodes.reserve(graph_data.nodes.size());
@@ -304,8 +363,8 @@ std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, st
   return GraphJson(response).dump();
 }
 
-Result<std::string> QueryService::GetGraphJson(std::string_view algorithm) {
-  auto full = graph_.GetGraph(algorithm);
+Result<std::string> QueryService::GetGraphJson(std::string_view algorithm, bool preview) {
+  auto full = graph_.GetGraph(algorithm, {.root = {}, .cap = preview ? 1000U : 0U});
   if (!full) {
     return std::unexpected(full.error());
   }
@@ -405,7 +464,7 @@ Result<std::string> QueryService::GetNeighborhoodJson(
     std::size_t v_cap
 ) {
     if ((algorithm != "leiden" &&
-         algorithm != "bigclam") ||
+         algorithm != "bigclam" && algorithm != "graphchi") ||
         author_id < 0 ||
         depth < 0 || depth > 3 ||
         v_cap == 0 || v_cap > 1000) {
@@ -416,33 +475,14 @@ Result<std::string> QueryService::GetNeighborhoodJson(
         );
     }
 
-    auto full = graph_.GetGraph(algorithm);
-
-    if (!full) {
-        return std::unexpected(full.error());
+    auto graph = graph_.GetGraph(algorithm, {author_id, depth, v_cap});
+    if (!graph) {
+        return std::unexpected(graph.error());
     }
-
-    const bool exists = std::any_of(
-        full->nodes.begin(),
-        full->nodes.end(),
-        [author_id](const auto& node) {
-            return node.id == author_id;
-        }
-    );
-
-    if (!exists) {
-        return MakeError(
-            Errc::kNotFound,
-            "author {} not found",
-            author_id
-        );
+    if (graph->nodes.empty()) {
+        return MakeError(Errc::kNotFound, "author {} not found", author_id);
     }
-
-    auto result = graph::NeighborhoodBfs(
-        *full, author_id, depth, v_cap
-    );
-
-    return SerializeGraph(result, algorithm);
+    return SerializeGraph(*graph, algorithm);
 }
 
 

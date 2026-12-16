@@ -15,6 +15,8 @@ struct AuthorInCluster {
 struct ClusterByTopic {
     std::int32_t community_id{0};
     std::int64_t member_count{0};
+    double topic_weight{0.0};
+    std::int64_t topic_article_count{0};
     std::vector<AuthorInCluster> authors;
 };
 

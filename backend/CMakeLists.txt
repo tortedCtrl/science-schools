@@ -51,6 +51,18 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(gve_leiden)
 
+FetchContent_Declare(
+    graphchi_cpp
+    GIT_REPOSITORY https://github.com/GraphChi/graphchi-cpp.git
+    GIT_TAG 6461c89f217f63482e2468d776bb942067f8288c
+)
+FetchContent_MakeAvailable(graphchi_cpp)
+add_executable(graphchi_worker src/graph_engine/graphchi_bridge.cpp)
+target_include_directories(graphchi_worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(graphchi_worker SYSTEM PRIVATE "${graphchi_cpp_SOURCE_DIR}/src")
+target_link_libraries(graphchi_worker PRIVATE OpenMP::OpenMP_CXX ZLIB::ZLIB)
+set_target_properties(graphchi_worker PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED ON)
+
 set(SNAP_SOURCE_DIR "" CACHE PATH "Directory containing snap-core and snap-adv")
 if(NOT SNAP_SOURCE_DIR)
     FetchContent_Declare(
@@ -147,6 +159,7 @@ target_link_libraries(backend_server PRIVATE backend_core)
 
 option(STATIC_RUNTIME "Link libstdc++ and libgcc statically" OFF)
 if(STATIC_RUNTIME AND NOT MSVC)
+    target_link_options(graphchi_worker PRIVATE -static-libstdc++ -static-libgcc)
     target_link_options(backend_server PRIVATE -static-libstdc++ -static-libgcc)
 endif()
 

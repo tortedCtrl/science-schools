@@ -10,6 +10,7 @@ target_sources(
     common/rate_limiter.cpp
     common/url.cpp
     graph_engine/leiden_wrapper.cpp
+    graph_engine/graphchi_wrapper.cpp
     openalex/client.cpp
     openalex/parser.cpp
     openalex/snapshot_manifest.cpp
@@ -19,12 +20,14 @@ target_sources(
     repository/community_write.cpp
     repository/database.cpp
     repository/graph_repository.cpp
+    repository/graphchi_job.cpp
     repository/ingest_repository.cpp
     repository/schema.cpp
     service/ingest_service.cpp
     service/openalex_ingest_source.cpp
     service/query_service.cpp
     graph_engine/bigclam_wrapper.cpp
+    service/ai_service.cpp
 )
 
 target_include_directories(
@@ -49,3 +52,7 @@ target_link_libraries(
         gve_leiden
         snap_bigclam_bridge
 )
+
+add_dependencies(backend_core graphchi_worker)
+set_source_files_properties(graph_engine/graphchi_wrapper.cpp PROPERTIES
+    COMPILE_DEFINITIONS "GRAPHCHI_WORKER_PATH=\"$<TARGET_FILE:graphchi_worker>\"")

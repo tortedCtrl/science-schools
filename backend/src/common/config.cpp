@@ -147,10 +147,39 @@ Result<Config> Config::Load() {
     }
     config.pipeline_parallelism = 4;
     if (json.contains("pipeline")) {
-      config.pipeline_parallelism =
-          json.at("pipeline").value("parallelism", 4);
+      const auto& pipeline = json.at("pipeline");
+      config.pipeline_parallelism = pipeline.value("parallelism", 4);
+      if (pipeline.contains("algorithms")) {
+        const auto& names = pipeline.at("algorithms");
+        if (!names.is_array() || names.empty() || pipeline.contains("algorithm")) {
+          throw std::invalid_argument("specify only pipeline.algorithms as a non-empty array");
+        }
+        config.algorithms = {false, false, false};
+        for (const auto& name : names) {
+          if (name == "leiden") {
+            config.algorithms.leiden = true;
+          } else if (name == "bigclam") {
+            config.algorithms.bigclam = true;
+          } else if (name == "graphchi") {
+            config.algorithms.graphchi = true;
+          } else {
+            throw std::invalid_argument("unknown pipeline algorithm");
+          }
+        }
+      } else {
+        const auto algorithm = pipeline.value("algorithm", std::string{"all"});
+        if (algorithm == "graphchi") {
+          config.algorithms = {false, false, true};
+        } else if (algorithm != "all") {
+          throw std::invalid_argument("pipeline.algorithm must be all or graphchi");
+        }
+      }
+      config.graphchi_memory_mb = pipeline.value("graphchi_memory_mb", 256);
     }
-    ValidateRange(config.pipeline_parallelism, "pipeline.parallelism", 2, 256);
+    ValidateRange(config.pipeline_parallelism, "pipeline.parallelism",
+                  config.algorithms.leiden && config.algorithms.bigclam ? 2 : 1, 256);
+    ValidateRange(config.graphchi_memory_mb, "pipeline.graphchi_memory_mb",
+                  32, 1024);
     config.bigclam_communities =
         ReadValue<int>(json, "bigclam_communities");
 
@@ -158,6 +187,10 @@ Result<Config> Config::Load() {
     config.openalex_max_retries = ReadValue<int>(json, "openalex_max_retries");
     config.openalex_mailto = EnvString("OPENALEX_MAILTO");
     config.openalex_api_key = EnvString("OPENALEX_API_KEY");
+
+    config.openrouter_api_key = EnvString("OPENROUTER_API_KEY");
+    config.openrouter_model = EnvString("OPENROUTER_MODEL", "openai/gpt-4o-mini");
+    config.openrouter_base_url = EnvString("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1");
 
     OverrideStringFromEnv(config.log_level, "LOG_LEVEL");
     OverrideStringFromEnv(config.backend_host, "BACKEND_HOST");

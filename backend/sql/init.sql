@@ -43,7 +43,7 @@ CREATE TABLE article_topics (
 
 CREATE TABLE clustering_runs (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    algorithm TEXT NOT NULL CHECK (algorithm IN ('leiden', 'bigclam')),
+    algorithm TEXT NOT NULL CHECK (algorithm IN ('leiden', 'bigclam', 'graphchi')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

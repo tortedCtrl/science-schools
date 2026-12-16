@@ -89,10 +89,12 @@ CommunityRepository::ListCommunityTopics(std::string_view algorithm,
                         "ORDER BY id DESC LIMIT 1) "
                         "ORDER BY ct.weight DESC, ct.topic_id LIMIT 5",
          soci::use(community_id), soci::use(algorithm_name));
-    const auto algorithm_value =
-        algorithm_name == "bigclam"
-            ? domain::CommunityAlgorithm::kBigClam
-            : domain::CommunityAlgorithm::kLeiden;
+    auto algorithm_value = domain::CommunityAlgorithm::kLeiden;
+    if (algorithm_name == "bigclam") {
+      algorithm_value = domain::CommunityAlgorithm::kBigClam;
+    } else if (algorithm_name == "graphchi") {
+      algorithm_value = domain::CommunityAlgorithm::kGraphChi;
+    }
     std::vector<domain::CommunityTopic> topics;
     for (const soci::row& row : rows) {
       topics.push_back({.run_id = row.get<std::int64_t>(0),
@@ -200,7 +202,7 @@ CommunityRepository::ListClustersByTopic(
             "WHERE algorithm = :algorithm "
             "ORDER BY id DESC LIMIT 1"
             "), target_communities AS ("
-            "SELECT DISTINCT ct.community_id "
+            "SELECT ct.community_id, ct.weight, ct.article_count "
             "FROM community_topics ct "
             "JOIN latest_run lr ON lr.id = ct.run_id "
             "WHERE ct.topic_id = :topic_id"
@@ -214,8 +216,9 @@ CommunityRepository::ListClustersByTopic(
             "GROUP BY ac.community_id"
             ") "
             "SELECT cc.community_id, cc.member_count, "
-            "a.id, a.openalex_id, a.name "
+            "tc.weight, tc.article_count, a.id, a.openalex_id, a.name "
             "FROM community_counts cc "
+            "JOIN target_communities tc ON tc.community_id = cc.community_id "
             "JOIN author_communities ac "
             "ON ac.community_id = cc.community_id "
             "JOIN latest_run lr ON lr.id = ac.run_id "
@@ -232,13 +235,16 @@ CommunityRepository::ListClustersByTopic(
           community_id,
           domain::ClusterByTopic{
               .community_id = community_id,
-              .member_count = row.get<std::int32_t>(1),
+              .member_count = row.get<std::int64_t>(1),
+              .topic_weight = row.get<double>(2),
+              .topic_article_count = row.get<std::int32_t>(3),
+              .authors = {},
           });
 
       result.first->second.authors.push_back({
-          .author_id = row.get<std::int32_t>(2),
-          .openalex_id = row.get<std::string>(3),
-          .name = row.get<std::string>(4),
+          .author_id = row.get<std::int32_t>(4),
+          .openalex_id = row.get<std::string>(5),
+          .name = row.get<std::string>(6),
       });
     }
 

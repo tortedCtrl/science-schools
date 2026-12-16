@@ -49,7 +49,6 @@ struct FakeIngestRepository {
       : calls{events} {}
 
   std::vector<std::string>& calls;
-  Status clear_result;
   Status save_result;
   std::vector<Author> authors;
   std::vector<Edge> edges;
@@ -57,15 +56,36 @@ struct FakeIngestRepository {
   std::vector<AuthorArticle> links;
   std::string release_date;
   double download_percent{0.0};
+  std::size_t workers{};
   std::vector<Membership> snapshot_leiden;
   std::vector<Membership> snapshot_bigclam;
   std::vector<CommunityTopic> snapshot_leiden_topics;
   std::vector<CommunityTopic> snapshot_bigclam_topics;
+  Result<IngestResult> graphchi_result{IngestResult{}};
+  Result<schools::domain::SnapshotImportResult> streamed_snapshot{
+      schools::domain::SnapshotImportResult{}};
+  schools::graph::GraphChiOptions graphchi_options{};
 
-  Status ClearImportData() {
-    calls.emplace_back("clear");
-    return clear_result;
+  Result<IngestResult> ClusterGraphChi(
+      const schools::graph::GraphChiOptions& options) {
+    calls.emplace_back("cluster_graphchi");
+    graphchi_options = options;
+    return graphchi_result;
   }
+
+  Result<schools::domain::SnapshotImportResult> ReplaceGraphFromSnapshot(
+      const schools::openalex::SnapshotSelection& selection,
+      double input_percent, const schools::graph::GraphChiOptions& options,
+      std::size_t worker_count) {
+    workers = worker_count;
+    calls.emplace_back("stream_snapshot");
+    release_date = selection.release_date;
+    download_percent = input_percent;
+    graphchi_options = options;
+    return streamed_snapshot;
+  }
+
+
   Status SaveGraph(std::span<const Author> input_authors,
                    std::span<const Edge> input_edges,
                    std::span<const Article> input_articles,
@@ -86,7 +106,10 @@ struct FakeIngestRepository {
                          std::span<const Membership> leiden,
                          std::span<const CommunityTopic> leiden_topics,
                          std::span<const Membership> bigclam,
-                         std::span<const CommunityTopic> bigclam_topics) {
+                         std::span<const CommunityTopic> bigclam_topics,
+                         const schools::graph::GraphChiOptions& options,
+                         schools::Algorithms) {
+    graphchi_options = options;
     calls.emplace_back("publish_snapshot");
     release_date = input_release_date;
     download_percent = input_percent;
@@ -143,7 +166,7 @@ struct FakeGraphRepository {
     calls.emplace_back("list_articles");
     return articles;
   }
-  Result<GraphData> GetGraph(std::string_view /*algorithm*/) {
+  Result<GraphData> GetGraph(std::string_view, schools::domain::GraphScope) {
     FAIL("ingest must not read the API graph");
     return GraphData{};
   }
@@ -263,7 +286,7 @@ void CheckError(const Result<IngestResult>& result, Errc code) {
 }
 
 TEST_CASE(
-    "ingest builds coauthorship weights and saves both algorithm results") {
+    "mixed ingest uses pairs for Leiden and BigCLAM without storing them") {
   Fixture fixture;
   fixture.works->push_back(MakeWork("W2", {"A3", "A2", "A1"}));
   auto service = fixture.Service();
@@ -276,12 +299,11 @@ TEST_CASE(
   CHECK(result->edges == 3);
   CHECK(result->articles == 2);
   CHECK(fixture.calls ==
-        std::vector<std::string>{"clear", "load_authors", "load_works",
-                                 "save_graph", "save_leiden", "save_bigclam"});
-  REQUIRE(fixture.repository.edges.size() == 3);
-  CHECK(fixture.repository.edges[0].source == 0);
-  CHECK(fixture.repository.edges[0].target == 1);
-  CHECK(fixture.repository.edges[0].weight == 2);
+        std::vector<std::string>{"load_authors", "load_works",
+                                 "save_graph", "save_leiden", "save_bigclam",
+                                 "cluster_graphchi"});
+  CHECK(fixture.repository.edges.empty());
+  CHECK(fixture.repository.links.size() == 6);
   for (const auto* memberships : {&fixture.communities.leiden_memberships,
                                   &fixture.communities.bigclam_memberships}) {
     REQUIRE(!memberships->empty());
@@ -307,8 +329,22 @@ TEST_CASE(
       }));
 }
 
+TEST_CASE("ingest without GraphChi persists weighted coauthor pairs") {
+  Fixture fixture;
+  fixture.config.algorithms.graphchi = false;
+  fixture.works->push_back(MakeWork("W2", {"A3", "A2", "A1"}));
+  auto service = fixture.Service();
+
+  REQUIRE(service.Run());
+  REQUIRE(fixture.repository.edges.size() == 3);
+  CHECK(fixture.repository.edges[0].source == 0);
+  CHECK(fixture.repository.edges[0].target == 1);
+  CHECK(fixture.repository.edges[0].weight == 2);
+}
+
 TEST_CASE("ingest creates every coauthor pair and consistent article links") {
   Fixture fixture;
+  fixture.config.algorithms.graphchi = false;
   fixture.works = std::vector<Work>{MakeWork("W1", {"A1", "A2", "A3"})};
   auto service = fixture.Service();
 
@@ -350,7 +386,7 @@ TEST_CASE("ingest stops when the source has no authors") {
   CHECK(result->works == 0);
   CHECK(result->edges == 0);
   CHECK(result->articles == 0);
-  CHECK(fixture.calls == std::vector<std::string>{"clear", "load_authors"});
+  CHECK(fixture.calls == std::vector<std::string>{"load_authors"});
 }
 
 TEST_CASE("ingest handles authors with no downloaded works") {
@@ -367,14 +403,13 @@ TEST_CASE("ingest handles authors with no downloaded works") {
   CHECK(fixture.repository.edges.empty());
   CHECK(fixture.repository.articles.empty());
   CHECK(fixture.repository.links.empty());
-  CHECK(fixture.calls ==
-        std::vector<std::string>{"clear", "load_authors", "load_works",
-                                 "save_graph", "save_leiden", "save_bigclam"});
+  CHECK(fixture.calls == std::vector<std::string>{"load_authors", "load_works"});
 }
 
 TEST_CASE(
     "ingest retains a connected author's solo article without extra edges") {
   Fixture fixture;
+  fixture.config.algorithms.graphchi = false;
   fixture.works->push_back(MakeWork("W2", {"A1"}));
   auto service = fixture.Service();
 
@@ -395,39 +430,33 @@ TEST_CASE("ingest propagates errors and stops subsequent operations") {
   Fixture fixture;
   std::vector<std::string> expected;
   Errc code = Errc::kInternal;
-  SECTION("clear database") {
-    code = Errc::kDatabase;
-    fixture.repository.clear_result =
-        schools::MakeError(code, "injected error");
-    expected = {"clear"};
-  }
   SECTION("load authors") {
     code = Errc::kNetwork;
     fixture.authors = schools::MakeError(code, "injected error");
-    expected = {"clear", "load_authors"};
+    expected = {"load_authors"};
   }
   SECTION("load works") {
     code = Errc::kNetwork;
     fixture.works = schools::MakeError(code, "injected error");
-    expected = {"clear", "load_authors", "load_works"};
+    expected = {"load_authors", "load_works"};
   }
   SECTION("save graph") {
     code = Errc::kDatabase;
     fixture.repository.save_result = schools::MakeError(code, "injected error");
-    expected = {"clear", "load_authors", "load_works", "save_graph"};
+    expected = {"load_authors", "load_works", "save_graph"};
   }
   SECTION("save Leiden") {
     code = Errc::kDatabase;
     fixture.communities.leiden_result =
         schools::MakeError(code, "injected error");
-    expected = {"clear", "load_authors", "load_works", "save_graph",
+    expected = {"load_authors", "load_works", "save_graph",
                 "save_leiden"};
   }
   SECTION("save BigCLAM") {
     code = Errc::kDatabase;
     fixture.communities.bigclam_result =
         schools::MakeError(code, "injected error");
-    expected = {"clear",      "load_authors", "load_works",
+    expected = {"load_authors", "load_works",
                 "save_graph", "save_leiden",  "save_bigclam"};
   }
   auto service = fixture.Service();
@@ -458,7 +487,8 @@ TEST_CASE(
   CHECK(result->works == 1);
   CHECK(fixture.calls == std::vector<std::string>{"list_edges", "list_articles",
                                                   "save_leiden",
-                                                  "save_bigclam"});
+                                                  "save_bigclam",
+                                                  "cluster_graphchi"});
 }
 
 TEST_CASE("database ingest propagates read errors before running algorithms") {
@@ -495,7 +525,8 @@ TEST_CASE("database ingest handles empty data using production algorithms") {
   CHECK(fixture.communities.bigclam_memberships.empty());
   CHECK(fixture.calls == std::vector<std::string>{"list_edges", "list_articles",
                                                   "save_leiden",
-                                                  "save_bigclam"});
+                                                  "save_bigclam",
+                                                  "cluster_graphchi"});
 }
 
 TEST_CASE("database ingest rejects an edge outside the Leiden weight range") {
@@ -528,7 +559,7 @@ TEST_CASE(
 
   REQUIRE(!result.has_value());
   CHECK(result.error().code == Errc::kInvalidArgument);
-  CHECK(fixture.calls == std::vector<std::string>{"clear", "load_authors",
+  CHECK(fixture.calls == std::vector<std::string>{"load_authors",
                                                   "load_works", "save_graph",
                                                   "save_leiden"});
   CHECK(fixture.communities.bigclam_memberships.empty());
@@ -556,7 +587,7 @@ TEST_CASE(
   CHECK(fixture.repository.release_date == selection.release_date);
   CHECK(fixture.repository.download_percent == Catch::Approx(0.1));
   REQUIRE(fixture.repository.authors.size() == 3);
-  REQUIRE(fixture.repository.edges.size() == 3);
+  CHECK(fixture.repository.edges.empty());
   REQUIRE(fixture.repository.articles.size() == 1);
   CHECK(fixture.repository.articles[0].openalex_id == "W1");
   CHECK(fixture.repository.links.size() == 3);
@@ -580,6 +611,69 @@ TEST_CASE("incomplete snapshot download never publishes partial data") {
   REQUIRE_FALSE(result.has_value());
   CHECK(result.error().code == Errc::kUnavailable);
   CHECK(fixture.calls.empty());
+}
+
+TEST_CASE("GraphChi-only database ingest skips in-memory graph reads and other algorithms") {
+  Fixture fixture;
+  fixture.config.algorithms = {false, false, true};
+  fixture.config.pipeline_parallelism = 1;
+  fixture.config.graphchi_memory_mb = 64;
+  fixture.repository.graphchi_result = IngestResult{.authors = 42};
+  auto service = fixture.Service();
+
+  const auto result = service.RunFromDatabase();
+
+  REQUIRE(result.has_value());
+  CHECK(result->authors == 42);
+  CHECK(fixture.calls == std::vector<std::string>{"cluster_graphchi"});
+  CHECK(fixture.repository.graphchi_options.threads == 1);
+  CHECK(fixture.repository.graphchi_options.memory_mb == 64);
+  CHECK_FALSE(fixture.repository.graphchi_options.force_disk);
+}
+
+TEST_CASE("GraphChi-only snapshot uses the streaming import") {
+  Fixture fixture;
+  fixture.config.algorithms = {false, false, true};
+  fixture.config.ingestion_source = schools::IngestionSource::kSnapshot;
+  fixture.config.ingest_concurrency = 16;
+  fixture.config.snapshot_download_percent = 15.0;
+  fixture.repository.streamed_snapshot = schools::domain::SnapshotImportResult{
+      .graph = {.authors = 3, .works = 2, .edges = 3},
+      .successful_files = 2, .imported_authors = 3};
+  const schools::openalex::SnapshotSelection selection{
+      .release_date = "2026-10-14", .files = {{.url = "first"}, {.url = "second"}},
+      .manifest_files = 2};
+  auto service = fixture.Service();
+
+  const auto result = service.RunSnapshot(selection);
+
+  REQUIRE(result.has_value());
+  CHECK(result->works == 2);
+  CHECK(fixture.calls == std::vector<std::string>{"stream_snapshot"});
+  CHECK(fixture.repository.release_date == selection.release_date);
+  CHECK(fixture.repository.download_percent == 15.0);
+  CHECK(fixture.repository.graphchi_options.force_disk);
+  CHECK(fixture.repository.workers == 2);
+}
+
+TEST_CASE("snapshot reuse runs only the missing algorithm") {
+  Fixture fixture;
+  auto service = fixture.Service();
+  const auto result = service.RunFromDatabase({true, false, false});
+  REQUIRE(result);
+  CHECK(fixture.calls == std::vector<std::string>{"list_edges", "list_articles", "save_leiden"});
+}
+
+TEST_CASE("API imports in memory and runs only the configured algorithm") {
+  Fixture fixture;
+  fixture.config.algorithms = {false, false, true};
+  auto service = fixture.Service();
+  REQUIRE(service.Run());
+  CHECK(fixture.calls == std::vector<std::string>{"load_authors", "load_works",
+                                                  "save_graph", "cluster_graphchi"});
+  CHECK(fixture.repository.edges.empty());
+  CHECK_FALSE(fixture.repository.links.empty());
+  CHECK_FALSE(fixture.repository.graphchi_options.force_disk);
 }
 
 }  // namespace

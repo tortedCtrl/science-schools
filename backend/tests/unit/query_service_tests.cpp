@@ -14,6 +14,7 @@
 #include "common/error.hpp"
 #include "domain/models.hpp"
 #include "service/query_service.hpp"
+#include "graph_engine/neighborhood_bfs.hpp"
 
 namespace {
 
@@ -21,6 +22,7 @@ using schools::Errc;
 using schools::Result;
 using schools::domain::ArticleTopicInput;
 using schools::domain::AuthorCard;
+using schools::domain::AuthorByTopic;
 using schools::domain::AuthorSummary;
 using schools::domain::ClusterByTopic;
 using schools::domain::ClusterContent;
@@ -48,6 +50,8 @@ struct FakeAuthors {
   Result<std::vector<AuthorSummary>> list_result{std::vector<AuthorSummary>{}};
   Result<std::vector<AuthorSummary>> search_result{
       std::vector<AuthorSummary>{}};
+  Result<std::vector<AuthorByTopic>> by_topic_result{
+      std::vector<AuthorByTopic>{}};
   Result<std::optional<AuthorCard>> card_result{std::optional<AuthorCard>{}};
 
   Result<std::vector<AuthorSummary>> SearchAuthors(std::string_view query) {
@@ -57,6 +61,20 @@ struct FakeAuthors {
   }
   [[nodiscard]] Result<std::vector<AuthorSummary>> ListAuthors() const {
     return list_result;
+  }
+  Result<std::vector<AuthorByTopic>> ListAuthorsByTopic(
+      std::string_view /*topic_id*/,
+      std::string_view /*organization*/,
+      std::string_view /*author_name*/,
+      std::int32_t /*min_articles*/,
+      std::int32_t /*limit*/,
+      std::int32_t /*offset*/,
+      std::int32_t /*year_from*/,
+      std::int32_t /*year_to*/,
+      double /*min_score*/,
+      std::int32_t /*min_collaborators*/,
+      std::string_view /*sort*/) {
+    return by_topic_result;
   }
   Result<std::optional<AuthorCard>> GetAuthorCard(std::int32_t author_id) {
     last_author_id = author_id;
@@ -73,9 +91,12 @@ struct FakeGraph {
   [[nodiscard]] Result<std::vector<Edge>> ListEdges() const {
     return edges_result;
   }
-  Result<GraphData> GetGraph(std::string_view algorithm) {
+  Result<GraphData> GetGraph(std::string_view algorithm, schools::domain::GraphScope scope) {
     ++graph_calls;
     last_algorithm = algorithm;
+    if (scope.root && graph_result) {
+      return schools::graph::NeighborhoodBfs(*graph_result, *scope.root, scope.depth, scope.cap);
+    }
     return graph_result;
   }
   Result<std::vector<ArticleTopicInput>> GetArticleTopicInputs() {

@@ -19,7 +19,8 @@ anyany_method_n(
     (&self) requires(self.ListEdges())->Result<std::vector<domain::Edge>>);
 anyany_method_n(GetGraphMethod, GetGraph,
                 (&self,
-                 std::string_view algorithm) requires(self.GetGraph(algorithm))
+                 std::string_view algorithm, domain::GraphScope scope)
+                    requires(self.GetGraph(algorithm, scope))
                     ->Result<domain::GraphData>);
 anyany_method_n(GetArticleTopicInputsMethod, GetArticleTopicInputs,
                 (&self) requires(self.GetArticleTopicInputs())

@@ -33,7 +33,8 @@ class OpenAlexClient {
 
   OpenAlexClient(ClientOptions options, RateLimiter& limiter);
 
-  Result<std::vector<domain::Author>> FetchAuthorsPage(int page, int per_page);
+  Result<std::vector<domain::Author>> FetchAuthorsSamplePage(
+      int sample_size, int seed, int page, int per_page);
 
   Result<std::vector<domain::Work>> FetchWorksPage(
       std::span<const std::string> author_ids,

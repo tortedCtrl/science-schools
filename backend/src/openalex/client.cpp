@@ -128,13 +128,14 @@ std::chrono::milliseconds BackoffDelay(int attempt) {
 OpenAlexClient::OpenAlexClient(ClientOptions options, RateLimiter& limiter)
     : options_{std::move(options)}, limiter_{limiter} {}
 
-Result<std::vector<domain::Author>> OpenAlexClient::FetchAuthorsPage(
-    int page, int per_page) {
+Result<std::vector<domain::Author>> OpenAlexClient::FetchAuthorsSamplePage(
+    int sample_size, int seed, int page, int per_page) {
   const std::string url =
       options_.base_url +
       "/authors?filter=last_known_institutions.country_code:RU"
       "&per_page=" +
-      std::to_string(per_page) + "&page=" + std::to_string(page) +
+      std::to_string(per_page) + "&sample=" + std::to_string(sample_size) +
+      "&seed=" + std::to_string(seed) + "&page=" + std::to_string(page) +
       BuildQuerySuffix(options_);
   std::vector<domain::Author> authors;
   auto fetched = Get(url, [&authors](std::string_view body) -> Status {

@@ -1,14 +1,21 @@
+#include <httplib.h>
 #include <soci/soci.h>
+#include <zlib.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cstddef>
+#include <future>
+#include <thread>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <system_error>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -19,6 +26,7 @@
 
 #include "common/error.hpp"
 #include "domain/models.hpp"
+#include "openalex/snapshot_reader.hpp"
 #include "repository/author_repository.hpp"
 #include "repository/bulk_insert.hpp"
 #include "repository/community_repository.hpp"
@@ -199,7 +207,7 @@ TEST_CASE("empty PostgreSQL repositories return empty results",
   CHECK(!card->has_value());
 }
 
-TEST_CASE("snapshot publication replaces graph and both algorithms atomically",
+TEST_CASE("snapshot publication replaces graph and algorithm results atomically",
           "[integration]") {
   Fixture fixture;
   fixture.Seed();
@@ -228,7 +236,7 @@ TEST_CASE("snapshot publication replaces graph and both algorithms atomically",
                                                 {}, {}, {}, new_memberships, {},
                                                 new_memberships, {}));
   CHECK(fixture.Count("authors") == 1);
-  CHECK(fixture.Count("clustering_runs") == 2);
+  CHECK(fixture.Count("clustering_runs") == 3);
   CHECK(fixture.Count("author_communities") == 2);
   date = fixture.ingest.GetPublishedSnapshotDate(0.1);
   RequireSuccess(date);
@@ -236,6 +244,200 @@ TEST_CASE("snapshot publication replaces graph and both algorithms atomically",
   auto other_percent = fixture.ingest.GetPublishedSnapshotDate(0.2);
   RequireSuccess(other_percent);
   CHECK_FALSE(other_percent->has_value());
+}
+
+TEST_CASE("GraphChi parallel snapshot import discards partial files and preserves manifest order",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Seed();
+
+  const auto directory =
+      std::filesystem::temp_directory_path() / fixture.schema.Name();
+  REQUIRE(std::filesystem::create_directory(directory));
+  const auto cleanup = [&directory](const std::filesystem::path*) {
+    std::error_code error{};
+    std::filesystem::remove_all(directory, error);
+  };
+  const std::unique_ptr<const std::filesystem::path, decltype(cleanup)> owner{
+      &directory, cleanup};
+  const auto good = directory / "good.jsonl.gz";
+  const auto broken = directory / "broken.jsonl.gz";
+  const auto write_gzip = [](const std::filesystem::path& path,
+                             const std::string& data) {
+    auto* file = gzopen(path.c_str(), "wb");
+    REQUIRE(file != nullptr);
+    const int written = gzwrite(file, data.data(),
+                                static_cast<unsigned int>(data.size()));
+    const int closed = gzclose(file);
+    REQUIRE(written == static_cast<int>(data.size()));
+    REQUIRE(closed == Z_OK);
+  };
+  const std::string coauthored =
+      R"json({"id":"W1","title":"Shared","authorships":[{"author":{"id":"A1","display_name":"Alpha"}},{"author":{"id":"A2","display_name":"Beta"}}],"topics":[{"id":"T1","display_name":"Topic","score":0.8}]})json";
+  const std::string second =
+      R"json({"id":"W2","title":"Second","authorships":[{"author":{"id":"A1"}},{"author":{"id":"A2"}}]})json";
+  const std::string solo =
+      R"json({"id":"W3","title":"Solo","authorships":[{"author":{"id":"A3"}}]})json";
+  write_gzip(good, coauthored + '\n' + second + '\n' + coauthored + '\n' + solo);
+  write_gzip(broken, R"json({"id":"W1","title":")json" +
+                         std::string(5 * 1024 * 1024, 'x') +
+                         R"json("})json" + '\n' + second + "\n{invalid");
+  std::atomic<std::uint64_t> received{};
+  RequireSuccess(schools::openalex::StreamSnapshotWorksFile(
+      "file://" + good.string(),
+      [](schools::openalex::ParsedWork&&) { return schools::Status{}; }, &received));
+  CHECK(received.load() == std::filesystem::file_size(good));
+
+  schools::openalex::SnapshotSelection selection{
+      .release_date = "2026-10-14",
+      .files = {{.url = "file://" + broken.string()},
+                {.url = "file://" + good.string()}},
+      .manifest_files = 2};
+
+  const auto incomplete = fixture.ingest.ReplaceGraphFromSnapshot(
+      selection, 1.0, {.threads = 1, .memory_mb = 32, .force_disk = true}, 2);
+  REQUIRE_FALSE(incomplete);
+  CHECK(incomplete.error().code == Errc::kUnavailable);
+  CHECK(fixture.Count("authors") == 3);
+
+  const auto duplicate = directory / "duplicate.jsonl.gz";
+  write_gzip(duplicate, R"json({"id":"W1","title":"Later copy","authorships":[]})json");
+  // Three files exercise reuse of the two download slots.
+  const auto last = directory / "last.jsonl.gz";
+  write_gzip(last, R"json({"id":"W4","title":"Last","authorships":[{"author":{"id":"A1"}},{"author":{"id":"A2"}}]})json");
+  selection.files = {{.url = "file://" + good.string()},
+                     {.url = "file://" + duplicate.string()},
+                     {.url = "file://" + last.string()}};
+  selection.manifest_files = selection.files.size();
+  const auto published = fixture.ingest.ReplaceGraphFromSnapshot(
+      selection, 1.0, {.threads = 1, .memory_mb = 32, .force_disk = true}, 2);
+
+  RequireSuccess(published);
+  CHECK(published->successful_files == 3);
+  CHECK(published->skipped_files == 0);
+  CHECK(published->graph.works == 4);
+  CHECK(published->graph.articles == 3);
+  CHECK(published->graph.authors == 2);
+  CHECK(published->graph.edges == 6);
+  CHECK(fixture.Count("coauthorship_edges") == 0);
+  CHECK(published->graph.communities == 1);
+  const auto graph = fixture.graph.GetGraph("graphchi");
+  RequireSuccess(graph);
+  REQUIRE(graph->links.size() == 1);
+  CHECK(graph->links.front().weight == 3);
+  CHECK(graph->nodes.front().weighted_degree == 3);
+  const auto neighborhood = fixture.graph.GetGraph("graphchi", {0, 1, 2});
+  RequireSuccess(neighborhood);
+  CHECK(neighborhood->nodes.size() == 2);
+  REQUIRE(neighborhood->links.size() == 1);
+  CHECK(neighborhood->links.front().weight == 3);
+  const auto edges = fixture.graph.ListEdges();
+  RequireSuccess(edges);
+  REQUIRE(edges->size() == 1);
+  CHECK(edges->front().weight == 3);
+  const auto card = fixture.authors.GetAuthorCard(0);
+  RequireSuccess(card);
+  REQUIRE(card->has_value());
+  CHECK((*card)->author.weighted_degree == 3);
+  REQUIRE(graph->memberships.size() == 2);
+  CHECK(graph->memberships[0].community_id == graph->memberships[1].community_id);
+  CHECK(fixture.Count("clustering_runs") == 1);
+  const auto topics = fixture.communities.ListCommunityTopics(
+      "graphchi", graph->memberships.front().community_id);
+  RequireSuccess(topics);
+  REQUIRE(topics->size() == 1);
+  CHECK(topics->front().weight == Catch::Approx(0.8));
+  CHECK(topics->front().article_count == 1);
+  auto date = fixture.ingest.GetPublishedSnapshotDate(1.0);
+  RequireSuccess(date);
+  CHECK(*date == std::optional<std::string>{"2026-10-14"});
+  const auto missing = fixture.ingest.MissingAlgorithms({});
+  RequireSuccess(missing);
+  CHECK(missing->leiden);
+  CHECK(missing->bigclam);
+  CHECK_FALSE(missing->graphchi);
+}
+
+TEST_CASE("GraphChi can start a third file while the first is still downloading",
+          "[integration]") {
+  Fixture fixture;
+  std::promise<void> last_started;
+  auto started = last_started.get_future().share();
+  std::atomic<bool> overlapped{};
+  httplib::Server server;
+  server.Get("/first", [&](const httplib::Request&, httplib::Response& response) {
+    overlapped = started.wait_for(std::chrono::seconds{5}) == std::future_status::ready;
+    response.set_content(
+        R"json({"id":"W1","title":"Original","authorships":[{"author":{"id":"A1","display_name":"Alpha"}},{"author":{"id":"A2"}}]})json",
+        "application/json");
+  });
+  server.Get("/second", [](const httplib::Request&, httplib::Response& response) {
+    response.set_content(
+        R"json({"id":"W1","title":"Duplicate","authorships":[]})json" "\n"
+        R"json({"id":"W2","authorships":[{"author":{"id":"A1","display_name":"Later name"}}]})json",
+        "application/json");
+  });
+  server.Get("/last", [&](const httplib::Request&, httplib::Response& response) {
+    last_started.set_value();
+    response.set_content(R"json({"id":"W3","authorships":[]})json", "application/json");
+  });
+  const int port = server.bind_to_any_port("127.0.0.1");
+  REQUIRE(port > 0);
+  std::jthread listener{[&] { server.listen_after_bind(); }};
+  server.wait_until_ready();
+  const std::string base = "http://127.0.0.1:" + std::to_string(port);
+  const schools::openalex::SnapshotSelection selection{
+      .release_date = "2026-10-14",
+      .files = {{.url = base + "/first"}, {.url = base + "/second"},
+                {.url = base + "/last"}},
+      .manifest_files = 3};
+  const auto published = fixture.ingest.ReplaceGraphFromSnapshot(
+      selection, 1.0, {.threads = 1, .memory_mb = 32, .force_disk = true}, 2);
+  server.stop();
+  RequireSuccess(published);
+  CHECK(overlapped.load());
+  CHECK(published->graph.edges == 3);
+  const auto graph = fixture.graph.GetGraph("graphchi");
+  RequireSuccess(graph);
+  REQUIRE(graph->nodes.size() == 2);
+  CHECK(graph->nodes.front().name == "Alpha");
+}
+
+TEST_CASE("GraphChi exports multiple cursor batches and restores sparse author IDs",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Execute(R"sql(
+      INSERT INTO authors (id, openalex_id, name)
+      SELECT 2 * n, 'A' || n, 'Author ' || n
+      FROM generate_series(1, 4102) AS n
+      )sql");
+  fixture.Execute(R"sql(
+      INSERT INTO author_meta_articles (id, title) VALUES ('W1', 'A shared article')
+      )sql");
+  fixture.Execute(R"sql(
+      INSERT INTO author_to_article (author_id, article_id)
+      SELECT id, 'W1' FROM authors
+      )sql");
+  fixture.Execute("INSERT INTO authors (id, openalex_id, name) VALUES (1, 'Isolated', 'Isolated')");
+
+  const auto clustered = fixture.ingest.ClusterGraphChi(
+      {.threads = 1, .memory_mb = 32});
+
+  RequireSuccess(clustered);
+  CHECK(clustered->authors == 4102);
+  CHECK(clustered->edges == 4102);
+  CHECK(clustered->articles == 1);
+  CHECK(fixture.Count("author_communities") == 4102);
+  CHECK(fixture.Count("coauthorship_edges") == 0);
+  const auto graph = fixture.graph.GetGraph("graphchi", {8204, 1, 2});
+  RequireSuccess(graph);
+  REQUIRE(graph->memberships.size() == 2);
+  CHECK(graph->memberships.front().author_id == 2);
+  CHECK(graph->memberships.back().author_id == 8204);
+  REQUIRE(graph->nodes.size() == 2);
+  CHECK(graph->nodes.front().weighted_degree == 4101);
+  REQUIRE(graph->links.size() == 1);
+  CHECK(graph->links.front().weight == 1);
 }
 
 TEST_CASE("PostgreSQL graph round trip preserves authors weights and articles",
@@ -492,6 +694,7 @@ TEST_CASE(
 TEST_CASE("PostgreSQL rolls back graph writes when a later insert fails",
           "[integration]") {
   Fixture fixture;
+  fixture.Execute("INSERT INTO authors (id, openalex_id, name) VALUES (9, 'A9', 'old')");
   const std::vector<Author> authors{
       {.openalex_id = "A0", .name = "Anna", .institution_name = ""}};
   const std::vector<Article> articles{{.openalex_id = "W1",
@@ -506,7 +709,7 @@ TEST_CASE("PostgreSQL rolls back graph writes when a later insert fails",
 
   REQUIRE(!result.has_value());
   CHECK(result.error().code == Errc::kDatabase);
-  CHECK(fixture.Count("authors") == 0);
+  CHECK(fixture.Count("authors") == 1);
   CHECK(fixture.Count("author_meta_articles") == 0);
   CHECK(fixture.Count("author_to_article") == 0);
 }
@@ -678,3 +881,33 @@ TEST_CASE("PostgreSQL community topics return the top five with stable ties",
 }
 
 }  // namespace
+
+TEST_CASE("bounded graph retains global degree and follows both edge directions",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Seed();
+  const auto graph = fixture.graph.GetGraph("graphchi", {2, 2, 2});
+  RequireSuccess(graph);
+  CHECK(AuthorIds(graph->nodes) == std::vector<std::int32_t>{0, 2});
+  REQUIRE(graph->links.size() == 1);
+  CHECK(graph->nodes.front().weighted_degree == 4);
+  const auto preview = fixture.graph.GetGraph("leiden", {{}, 0, 2});
+  RequireSuccess(preview);
+  CHECK(AuthorIds(preview->nodes) == std::vector<std::int32_t>{0, 1});
+  const auto full = fixture.graph.GetGraph("leiden", {2, 2, 100});
+  RequireSuccess(full);
+  CHECK(full->nodes.size() == 3);
+}
+
+TEST_CASE("article titles are truncated at a UTF-8 character boundary", "[integration]") {
+  Fixture fixture;
+  const std::string title = std::string(511, 'a') + "Я";
+  const std::vector<Article> articles{{.openalex_id = "W1", .title = title + "Z",
+                                       .year = 2025, .topics = {}}};
+  RequireSuccess(fixture.ingest.SaveGraph({}, {}, articles, {}));
+  auto session = fixture.database.Acquire();
+  RequireSuccess(session);
+  std::string saved;
+  **session << "SELECT title FROM author_meta_articles", soci::into(saved);
+  CHECK(saved == title);
+}

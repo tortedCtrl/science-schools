@@ -25,12 +25,19 @@
 
 #include "common/scoped_timer.hpp"
 #include "graph_engine/bigclam_wrapper.hpp"
+#include "graph_engine/graphchi_wrapper.hpp"
 #include "graph_engine/leiden_wrapper.hpp"
 #include "openalex/snapshot_reader.hpp"
 #include "service/community_topic_aggregator.hpp"
 
 namespace schools::service {
 namespace {
+
+graph::GraphChiOptions GraphChiOptionsFrom(const Config& config) {
+  return {.threads = config.pipeline_parallelism,
+          .memory_mb = config.graphchi_memory_mb,
+          .force_disk = config.ingestion_source == IngestionSource::kSnapshot};
+}
 
 Result<std::vector<domain::Membership>> ComputeLeidenMemberships(
     std::span<const domain::Edge> edges) {
@@ -89,19 +96,27 @@ struct AlgorithmResults {
 AlgorithmResults RunAlgorithms(
     const Config& config, std::span<const domain::Edge> edges,
     std::span<const domain::ArticleTopicInput> topic_inputs,
-    int leiden_threads, int bigclam_threads, bool show_timer_logs) {
-  spdlog::info("Processing started: {} edges, {} articles", edges.size(),
-               topic_inputs.size());
-  spdlog::info("Algorithms to run: Leiden and SNAP BigCLAM");
-
-  auto leiden_future = std::async(std::launch::async, [&] {
+    Algorithms selected) {
+  const int threads = config.pipeline_parallelism;
+  const int leiden_threads = selected.bigclam ? threads / 2 : threads;
+  const int bigclam_threads = selected.leiden ? threads - leiden_threads : threads;
+  const bool show_timer_logs = config.show_timer_logs;
+  const auto launch = selected.leiden && selected.bigclam
+                          ? std::launch::async : std::launch::deferred;
+  auto leiden_future = std::async(launch, [&] {
+    if (!selected.leiden) {
+      return Result<std::vector<domain::Membership>>{};
+    }
     const schools::ScopedTimer timer{"LeidenClustering", show_timer_logs};
     spdlog::info("Starting Leiden algorithm on {} edges", edges.size());
     omp_set_num_threads(leiden_threads);
     auto memberships = ComputeLeidenMemberships(edges);
     return memberships;
   });
-  auto bigclam_future = std::async(std::launch::async, [&] {
+  auto bigclam_future = std::async(launch, [&] {
+    if (!selected.bigclam) {
+      return Result<std::vector<domain::Membership>>{};
+    }
     const schools::ScopedTimer timer{"BigClamRun", show_timer_logs};
     spdlog::info(
         "Starting SNAP BigCLAM algorithm on {} edges "
@@ -126,99 +141,55 @@ AlgorithmResults RunAlgorithms(
   }
 
   const schools::ScopedTimer topics_timer{"CommunityTopics", show_timer_logs};
-  if (!results.leiden_error) {
+  if (selected.leiden && !results.leiden_error) {
     results.leiden_topics = ComputeCommunityTopics(
         results.leiden, topic_inputs, domain::CommunityAlgorithm::kLeiden);
   }
-  if (!results.bigclam_error) {
+  if (selected.bigclam && !results.bigclam_error) {
     results.bigclam_topics = ComputeCommunityTopics(
         results.bigclam, topic_inputs, domain::CommunityAlgorithm::kBigClam);
   }
   return results;
 }
 
-Result<std::pair<std::int64_t, std::int64_t>> SaveAlgorithmResults(
-    repository::AnyCommunityRepository::ref communities,
-    const AlgorithmResults& results, bool show_timer_logs) {
-  std::int64_t leiden_run_id{};
-  {
-    const schools::ScopedTimer timer{"SaveLeidenResults", show_timer_logs};
-    auto saved =
-        communities.SaveLeidenResults(results.leiden, results.leiden_topics);
-    if (!saved) {
-      return std::unexpected(saved.error());
-    }
-    leiden_run_id = *saved;
+std::size_t CommunityCount(const AlgorithmResults& results, Algorithms selected) {
+  const auto& memberships = selected.leiden ? results.leiden : results.bigclam;
+  std::unordered_set<std::int32_t> ids;
+  for (const auto& membership : memberships) {
+    ids.insert(membership.community_id);
   }
-  std::int64_t bigclam_run_id{};
-  {
-    const schools::ScopedTimer timer{"SaveBigClamResults", show_timer_logs};
-    auto saved =
-        communities.SaveBigClamResults(results.bigclam, results.bigclam_topics);
-    if (!saved) {
-      return std::unexpected(saved.error());
-    }
-    bigclam_run_id = *saved;
-  }
-  return std::pair{leiden_run_id, bigclam_run_id};
+  return ids.size();
 }
 
 Result<domain::IngestResult> RunAndSaveAlgorithms(
-    const Config& config,
+    const Config& config, Algorithms selected,
     repository::AnyCommunityRepository::ref communities,
     std::span<const domain::Edge> edges,
     std::span<const domain::ArticleTopicInput> topic_inputs,
     domain::IngestResult result) {
-  const int leiden_threads = config.pipeline_parallelism / 2;
-  const int bigclam_threads = config.pipeline_parallelism - leiden_threads;
-  const bool show_timer_logs = config.show_timer_logs;
-  auto algorithms = RunAlgorithms(config, edges, topic_inputs, leiden_threads,
-                                  bigclam_threads, show_timer_logs);
-  std::optional<Error> algorithm_error = algorithms.leiden_error;
-  if (!algorithm_error) {
-    algorithm_error = algorithms.bigclam_error;
-  }
-  std::int64_t leiden_run_id{};
-  std::int64_t bigclam_run_id{};
-  const schools::ScopedTimer save_timer{"SaveAlgorithmResults",
-                                        show_timer_logs};
-  if (!algorithm_error) {
-    auto saved =
-        SaveAlgorithmResults(communities, algorithms, show_timer_logs);
+  auto algorithms = RunAlgorithms(config, edges, topic_inputs, selected);
+  const schools::ScopedTimer timer{"SaveAlgorithmResults", config.show_timer_logs};
+  if (selected.leiden && !algorithms.leiden_error) {
+    auto saved = communities.SaveLeidenResults(algorithms.leiden,
+                                               algorithms.leiden_topics);
     if (!saved) {
       return std::unexpected(saved.error());
     }
-    leiden_run_id = saved->first;
-    bigclam_run_id = saved->second;
-  } else {
-    if (!algorithms.leiden_error) {
-      auto saved = communities.SaveLeidenResults(algorithms.leiden,
-                                                 algorithms.leiden_topics);
-      if (!saved) {
-        return std::unexpected(saved.error());
-      }
-      leiden_run_id = *saved;
-    }
-    if (!algorithms.bigclam_error) {
-      auto saved = communities.SaveBigClamResults(algorithms.bigclam,
-                                                  algorithms.bigclam_topics);
-      if (!saved) {
-        return std::unexpected(saved.error());
-      }
-      bigclam_run_id = *saved;
+  }
+  if (selected.bigclam && !algorithms.bigclam_error) {
+    auto saved = communities.SaveBigClamResults(algorithms.bigclam,
+                                                algorithms.bigclam_topics);
+    if (!saved) {
+      return std::unexpected(saved.error());
     }
   }
-  if (algorithm_error) {
-    return std::unexpected(*algorithm_error);
+  if (algorithms.leiden_error) {
+    return std::unexpected(*algorithms.leiden_error);
   }
-  result.communities = algorithms.leiden.size();
-  spdlog::info(
-      "Ingest: saved Leiden run {} ({} memberships) and BigCLAM run {} "
-      "({} memberships); {} authors, {} edges, {} articles",
-      leiden_run_id, algorithms.leiden.size(), bigclam_run_id,
-      algorithms.bigclam.size(), result.authors, result.edges,
-      result.articles);
-  spdlog::info("Processing finished");
+  if (algorithms.bigclam_error) {
+    return std::unexpected(*algorithms.bigclam_error);
+  }
+  result.communities = CommunityCount(algorithms, selected);
   return result;
 }
 
@@ -227,6 +198,15 @@ struct PreparedGraph {
   std::vector<domain::Article> articles;
   std::vector<domain::AuthorArticle> links;
   std::vector<domain::ArticleTopicInput> topic_inputs;
+
+  // GraphChi reads authorship links. Any coauthor pairs needed by the other
+  // algorithms in a mixed run can stay in memory.
+  std::span<const domain::Edge> EdgesToStore(Algorithms selected) const {
+    if (selected.graphchi) {
+      return {};
+    }
+    return edges;
+  }
 };
 
 template <typename Works, typename GetWork>
@@ -248,7 +228,7 @@ std::unordered_set<std::string> ConnectedAuthors(const Works& works,
 template <typename Works, typename GetWork>
 Result<PreparedGraph> PrepareGraph(
     std::span<const domain::Author> authors, const Works& works,
-    GetWork get_work) {
+    GetWork get_work, Algorithms selected) {
   if (authors.size() >
       static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
     return MakeError(Errc::kInvalidArgument,
@@ -264,7 +244,10 @@ Result<PreparedGraph> PrepareGraph(
 
   PreparedGraph graph;
   graph.articles.reserve(works.size());
-  graph.topic_inputs.reserve(works.size());
+  const bool build_pairs = selected.leiden || selected.bigclam;
+  if (build_pairs) {
+    graph.topic_inputs.reserve(works.size());
+  }
   std::map<std::pair<std::int32_t, std::int32_t>, std::int32_t> edge_weights;
   for (const auto& entry : works) {
     const domain::Work& work = get_work(entry);
@@ -287,6 +270,11 @@ Result<PreparedGraph> PrepareGraph(
     if (topic_input.author_ids.empty()) {
       continue;
     }
+    if (!build_pairs) {
+      graph.articles.push_back(std::move(article));
+      continue;
+    }
+    topic_input.article = article;
     for (std::size_t first = 0; first < topic_input.author_ids.size(); ++first) {
       for (std::size_t second = first + 1;
            second < topic_input.author_ids.size(); ++second) {
@@ -333,84 +321,103 @@ Result<domain::IngestResult> IngestService::Run() {
       "and {} req/s",
       config_.ingest_max_authors, config_.ingest_concurrency,
       config_.openalex_rps);
-  {
-    const schools::ScopedTimer timer{"ClearImportData",
-                                     config_.show_timer_logs};
-    auto cleared = repository_.ClearImportData();
-    if (!cleared) {
-      return std::unexpected(cleared.error());
-    }
-  }
-
-  std::vector<domain::Author> authors;
-  {
-    const schools::ScopedTimer timer{"LoadAuthors", config_.show_timer_logs};
-    auto loaded = source_.LoadAuthors();
-    if (!loaded) {
-      return std::unexpected(loaded.error());
-    }
-    authors = std::move(*loaded);
-  }
-  if (authors.empty()) {
-    spdlog::warn("Download finished: OpenAlex returned no authors");
-    spdlog::info("Processing finished: no authors to process");
-    return domain::IngestResult{};
-  }
-
-  spdlog::info("Download progress: fetching works for {} selected authors",
-               authors.size());
-  spdlog::info("Ingest: downloaded {} authors", authors.size());
-
-  std::vector<domain::Work> works;
-  {
-    const schools::ScopedTimer timer{"LoadWorks", config_.show_timer_logs};
-    auto loaded = source_.LoadWorks(authors);
-    if (!loaded) {
-      return std::unexpected(loaded.error());
-    }
-    works = std::move(*loaded);
-  }
-  spdlog::info("Ingest: collected {} unique works", works.size());
-
-  std::vector<domain::Author> stored_authors;
-  PreparedGraph prepared;
-  {
-    const schools::ScopedTimer timer{"BuildGraphAndEdges",
-                                     config_.show_timer_logs};
-    const auto connected_authors = ConnectedAuthors(works, std::identity{});
-    stored_authors.reserve(connected_authors.size());
-    for (const domain::Author& author : authors) {
-      if (!connected_authors.contains(author.openalex_id)) {
-        continue;
-      }
-      stored_authors.push_back(author);
-    }
-    auto graph = PrepareGraph(stored_authors, works, std::identity{});
-    if (!graph) {
-      return std::unexpected(graph.error());
-    }
-    prepared = std::move(*graph);
-
-    {
-      const schools::ScopedTimer save_timer{"SaveGraph",
-                                            config_.show_timer_logs};
-      auto saved = repository_.SaveGraph(stored_authors, prepared.edges,
-                                         prepared.articles, prepared.links);
-      if (!saved) {
-        return std::unexpected(saved.error());
-      }
-    }
-  }
-
   domain::IngestResult result{};
-  result.authors = stored_authors.size();
-  result.works = works.size();
-  result.edges = prepared.edges.size();
-  result.articles = prepared.articles.size();
-  spdlog::info("Download finished: {} authors, {} works, {} edges, {} articles",
-               result.authors, result.works, result.edges, result.articles);
-  return RunAndSaveAlgorithms(config_, communities_, prepared.edges,
-                              prepared.topic_inputs, result);
+  {
+    std::vector<domain::Author> authors;
+    {
+      const schools::ScopedTimer timer{"LoadAuthors", config_.show_timer_logs};
+      auto loaded = source_.LoadAuthors();
+      if (!loaded) {
+        return std::unexpected(loaded.error());
+      }
+      authors = std::move(*loaded);
+    }
+    if (authors.empty()) {
+      spdlog::warn("Download finished: OpenAlex returned no authors");
+      spdlog::info("Processing finished: no authors to process");
+      return domain::IngestResult{};
+    }
+
+    spdlog::info("Download progress: fetching works for {} selected authors",
+                 authors.size());
+    spdlog::info("Ingest: downloaded {} authors", authors.size());
+
+    std::vector<domain::Work> works;
+    {
+      const schools::ScopedTimer timer{"LoadWorks", config_.show_timer_logs};
+      auto loaded = source_.LoadWorks(authors);
+      if (!loaded) {
+        return std::unexpected(loaded.error());
+      }
+      works = std::move(*loaded);
+    }
+    spdlog::info("Ingest: collected {} unique works", works.size());
+
+    if (works.empty()) {
+      spdlog::warn("OpenAlex returned no works, keeping the previous graph");
+      return result;
+    }
+    std::vector<domain::Author> stored_authors;
+    PreparedGraph prepared;
+    {
+      const schools::ScopedTimer timer{"BuildGraphAndEdges",
+                                       config_.show_timer_logs};
+      const auto connected_authors = ConnectedAuthors(works, std::identity{});
+      stored_authors.reserve(connected_authors.size());
+      for (const domain::Author& author : authors) {
+        if (!connected_authors.contains(author.openalex_id)) {
+          continue;
+        }
+        stored_authors.push_back(author);
+      }
+      auto graph = PrepareGraph(stored_authors, works, std::identity{},
+                                config_.algorithms);
+      if (!graph) {
+        return std::unexpected(graph.error());
+      }
+      prepared = std::move(*graph);
+
+      {
+        const schools::ScopedTimer save_timer{"SaveGraph",
+                                              config_.show_timer_logs};
+        auto saved = repository_.SaveGraph(
+            stored_authors, prepared.EdgesToStore(config_.algorithms),
+            prepared.articles, prepared.links);
+        if (!saved) {
+          return std::unexpected(saved.error());
+        }
+      }
+    }
+
+    result.authors = stored_authors.size();
+    result.works = works.size();
+    result.edges = config_.algorithms.GraphChiOnly() ? prepared.links.size()
+                                                     : prepared.edges.size();
+    result.articles = prepared.articles.size();
+    spdlog::info("Download finished: {} authors, {} works, {} edges, {} articles",
+                 result.authors, result.works, result.edges, result.articles);
+    if (!config_.algorithms.GraphChiOnly()) {
+      auto processed = RunAndSaveAlgorithms(config_, config_.algorithms, communities_,
+                                            prepared.edges,
+                                            prepared.topic_inputs, result);
+      if (!processed) {
+        return std::unexpected(processed.error());
+      }
+      result = *processed;
+    }
+  }
+
+  if (!config_.algorithms.graphchi) {
+    return result;
+  }
+  auto graphchi = repository_.ClusterGraphChi(GraphChiOptionsFrom(config_));
+  if (!graphchi) {
+    return std::unexpected(graphchi.error());
+  }
+  if (config_.algorithms.GraphChiOnly()) {
+    result.communities = graphchi->communities;
+  }
+  return result;
 }
 
 Result<domain::IngestResult> IngestService::RunSnapshot(
@@ -447,6 +454,29 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     };
     spdlog::info("{}", event.dump());
   };
+  if (config_.algorithms.GraphChiOnly()) {
+    spdlog::info("{}", nlohmann::json({
+        {"event", "snapshot_download_started"},
+        {"selected_files", selection.files.size()},
+        {"workers", width},
+        {"expected_bytes", selection.selected_bytes},
+    }).dump());
+    auto imported = repository_.ReplaceGraphFromSnapshot(
+        selection, config_.snapshot_download_percent, GraphChiOptionsFrom(config_), width);
+    if (!imported) {
+      log_summary("failed", "snapshot_import_failed");
+      return std::unexpected(imported.error());
+    }
+    successful_files = imported->successful_files;
+    skipped_files = imported->skipped_files;
+    imported_works_count = imported->graph.works;
+    imported_authors_count = imported->imported_authors;
+    graph_authors = imported->graph.authors;
+    edge_count = imported->graph.edges;
+    log_summary(skipped_files == 0 && selection.files.size() == selection.manifest_files
+                    ? "success" : "partial", "");
+    return imported->graph;
+  }
   std::atomic<std::size_t> next_file{0};
   std::atomic<std::size_t> completed_files{0};
   std::atomic<std::size_t> loaded_files{0};
@@ -570,25 +600,23 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     graph_authors = authors.size();
     return PrepareGraph(
         authors, works,
-        [](const auto& entry) -> const domain::Work& { return entry.second; });
+        [](const auto& entry) -> const domain::Work& { return entry.second; },
+        config_.algorithms);
   }();
   if (!prepared) {
     log_summary("failed", "graph_build_failed");
     return std::unexpected(prepared.error());
   }
   edge_count = prepared->edges.size();
-  std::unordered_map<std::string, domain::Work>{}.swap(works);
+  works.clear();
 
   domain::IngestResult result{};
   result.authors = authors.size();
   result.works = imported_works_count;
   result.edges = prepared->edges.size();
   result.articles = prepared->articles.size();
-  const int leiden_threads = config_.pipeline_parallelism / 2;
-  const int bigclam_threads = config_.pipeline_parallelism - leiden_threads;
   auto algorithms = RunAlgorithms(config_, prepared->edges,
-                                  prepared->topic_inputs, leiden_threads,
-                                  bigclam_threads, config_.show_timer_logs);
+                                  prepared->topic_inputs, config_.algorithms);
   if (algorithms.leiden_error || algorithms.bigclam_error) {
     log_summary("failed", "algorithm_failed");
     return std::unexpected(algorithms.leiden_error
@@ -600,15 +628,16 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
                                              config_.show_timer_logs};
     auto published = repository_.PublishSnapshot(
         selection.release_date, config_.snapshot_download_percent, authors,
-        prepared->edges, prepared->articles,
+        prepared->EdgesToStore(config_.algorithms), prepared->articles,
         prepared->links, algorithms.leiden, algorithms.leiden_topics,
-        algorithms.bigclam, algorithms.bigclam_topics);
+        algorithms.bigclam, algorithms.bigclam_topics, GraphChiOptionsFrom(config_),
+        config_.algorithms);
     if (!published) {
       log_summary("failed", "publish_failed");
       return std::unexpected(published.error());
     }
   }
-  result.communities = algorithms.leiden.size();
+  result.communities = CommunityCount(algorithms, config_.algorithms);
   log_summary(skipped_files == 0 && selection.files.size() ==
                                       selection.manifest_files
                   ? "success"
@@ -618,7 +647,15 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
 }
 
 Result<domain::IngestResult> IngestService::RunFromDatabase() {
+  return RunFromDatabase(config_.algorithms);
+}
+
+Result<domain::IngestResult> IngestService::RunFromDatabase(Algorithms selected) {
   spdlog::info("Download skipped: reusing existing PostgreSQL data");
+  if (selected.GraphChiOnly()) {
+    return repository_.ClusterGraphChi(GraphChiOptionsFrom(config_));
+  }
+
   std::vector<domain::Edge> edges;
   {
     const schools::ScopedTimer timer{"LoadEdges", config_.show_timer_logs};
@@ -651,8 +688,18 @@ Result<domain::IngestResult> IngestService::RunFromDatabase() {
   result.works = topic_inputs.size();
   result.edges = edges.size();
   result.articles = topic_inputs.size();
-  return RunAndSaveAlgorithms(config_, communities_, edges, topic_inputs,
-                              result);
+  auto processed = RunAndSaveAlgorithms(config_, selected, communities_, edges, topic_inputs,
+                                        result);
+  if (!processed) {
+    return std::unexpected(processed.error());
+  }
+  if (selected.graphchi) {
+    auto graphchi = repository_.ClusterGraphChi(GraphChiOptionsFrom(config_));
+    if (!graphchi) {
+      return std::unexpected(graphchi.error());
+    }
+  }
+  return processed;
 }
 
 }  // namespace schools::service

@@ -147,10 +147,39 @@ Result<Config> Config::Load() {
     }
     config.pipeline_parallelism = 4;
     if (json.contains("pipeline")) {
-      config.pipeline_parallelism =
-          json.at("pipeline").value("parallelism", 4);
+      const auto& pipeline = json.at("pipeline");
+      config.pipeline_parallelism = pipeline.value("parallelism", 4);
+      if (pipeline.contains("algorithms")) {
+        const auto& names = pipeline.at("algorithms");
+        if (!names.is_array() || names.empty() || pipeline.contains("algorithm")) {
+          throw std::invalid_argument("specify only pipeline.algorithms as a non-empty array");
+        }
+        config.algorithms = {false, false, false};
+        for (const auto& name : names) {
+          if (name == "leiden") {
+            config.algorithms.leiden = true;
+          } else if (name == "bigclam") {
+            config.algorithms.bigclam = true;
+          } else if (name == "graphchi") {
+            config.algorithms.graphchi = true;
+          } else {
+            throw std::invalid_argument("unknown pipeline algorithm");
+          }
+        }
+      } else {
+        const auto algorithm = pipeline.value("algorithm", std::string{"all"});
+        if (algorithm == "graphchi") {
+          config.algorithms = {false, false, true};
+        } else if (algorithm != "all") {
+          throw std::invalid_argument("pipeline.algorithm must be all or graphchi");
+        }
+      }
+      config.graphchi_memory_mb = pipeline.value("graphchi_memory_mb", 256);
     }
-    ValidateRange(config.pipeline_parallelism, "pipeline.parallelism", 2, 256);
+    ValidateRange(config.pipeline_parallelism, "pipeline.parallelism",
+                  config.algorithms.leiden && config.algorithms.bigclam ? 2 : 1, 256);
+    ValidateRange(config.graphchi_memory_mb, "pipeline.graphchi_memory_mb",
+                  32, 1024);
     config.bigclam_communities =
         ReadValue<int>(json, "bigclam_communities");
 
@@ -172,7 +201,7 @@ Result<Config> Config::Load() {
     ValidateRange(config.db_pool_size, "db_pool_size", 1, 128);
     ValidateRange(config.backend_port, "backend_port", 1, 65535);
     ValidateLogLevel(config.log_level);
-    ValidateRange(config.ingest_max_authors, "ingest_max_authors", 1, 100000);
+    ValidateRange(config.ingest_max_authors, "ingest_max_authors", 1, 200000);
     ValidateRange(config.ingest_author_page_size, "ingest_author_page_size", 1,
                   200);
     ValidateRange(config.ingest_work_page_size, "ingest_work_page_size", 1,

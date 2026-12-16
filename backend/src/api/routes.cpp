@@ -1,6 +1,7 @@
 #include "api/routes.hpp"
 
 #include <spdlog/spdlog.h>
+#include <nlohmann/json.hpp>
 
 #include <charconv>
 #include <cmath>
@@ -9,7 +10,6 @@
 #include <cstdlib>
 #include <string>
 #include <system_error>
-#include <nlohmann/json.hpp>
 
 #include "service/ai_service.hpp"
 #include "common/error.hpp"
@@ -55,7 +55,27 @@ void SendBody(httplib::Response& response, const Result<std::string>& body) {
 
 }  // namespace
 
-void RegisterRoutes(httplib::Server& server, service::QueryService& query, service::AIService& ai) {
+void RegisterRoutes(httplib::Server& server, service::QueryService& query,
+                    service::AIService& ai, const Config& config) {
+  nlohmann::json modes = nlohmann::json::array();
+  if (config.algorithms.leiden) {
+    modes.push_back("leiden");
+  }
+  if (config.algorithms.bigclam) {
+    modes.push_back("bigclam");
+  }
+  if (config.algorithms.graphchi) {
+    modes.push_back("graphchi");
+  }
+  const auto options = nlohmann::json{
+      {"algorithms", modes},
+      {"preview", config.ingestion_source == IngestionSource::kSnapshot}}.dump();
+  server.Options("/graph/options", [](const httplib::Request&, httplib::Response& response) {
+    response.status = 204;
+  });
+  server.Get("/graph/options", [options](const httplib::Request&, httplib::Response& response) {
+    SendJson(response, options);
+  });
   server.Get("/api/v1/health",
              [](const httplib::Request&, httplib::Response& response) {
                SendJson(response, R"({"status":"ok"})");
@@ -218,11 +238,11 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
                  });
-  server.Options(R"(/communities/(leiden|bigclam))",
+  server.Options(R"(/communities/(leiden|bigclam|graphchi))",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
                  });
-  server.Options(R"(/communities/(leiden|bigclam)/(\d+)/topics)",
+  server.Options(R"(/communities/(leiden|bigclam|graphchi)/(\d+)/topics)",
                  [](const httplib::Request&, httplib::Response& response) {
                    response.status = 204;
                  });
@@ -244,17 +264,17 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                   httplib::Response& response) {
                   response.status = 204;
                 });
-  server.Options(R"(/clusters/(leiden|bigclam))",
+  server.Options(R"(/clusters/(leiden|bigclam|graphchi))",
                 [](const httplib::Request&, httplib::Response& response) {
                   response.status = 204;
                 });
 
-  server.Options(R"(/clusters/(leiden|bigclam)/topics)",
+  server.Options(R"(/clusters/(leiden|bigclam|graphchi)/topics)",
                [](const httplib::Request&, httplib::Response& response) {
                  response.status = 204;
                });
 
-  server.Options(R"(/clusters/(leiden|bigclam)/\d+)",
+  server.Options(R"(/clusters/(leiden|bigclam|graphchi)/\d+)",
                 [](const httplib::Request&, httplib::Response& response) {
                   response.status = 204;
                 });
@@ -290,13 +310,15 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                    request.has_param("algorithm")
                        ? request.get_param_value("algorithm")
                        : "leiden";
-               if (algorithm != "leiden" && algorithm != "bigclam") {
+               if (algorithm != "leiden" && algorithm != "bigclam" &&
+                   algorithm != "graphchi") {
                  SendJson(response,
-                          R"({"error":"algorithm must be leiden or bigclam"})",
+                          R"({"error":"algorithm must be leiden, bigclam or graphchi"})",
                           400);
                  return;
                }
-               SendBody(response, query.GetGraphJson(algorithm));
+               SendBody(response, query.GetGraphJson(algorithm,
+                   request.get_param_value("preview") == "1"));
              });
   
   server.Get(
@@ -332,7 +354,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
                 : "leiden";
 
         if ((algorithm != "leiden" &&
-            algorithm != "bigclam") ||
+            algorithm != "bigclam" && algorithm != "graphchi") ||
             !parse_number("author_id", author_id) ||
             !parse_number("depth", depth) ||
             !parse_number("v_cap", v_cap) ||
@@ -360,13 +382,13 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
       }
   );
 
-  server.Get(R"(/communities/(leiden|bigclam))",
+  server.Get(R"(/communities/(leiden|bigclam|graphchi))",
              [&query](const httplib::Request& request,
                       httplib::Response& response) {
                SendBody(response,
                         query.ListCommunitiesJson(request.matches[1].str()));
              });
-  server.Get(R"(/communities/(leiden|bigclam)/(\d+)/topics)",
+  server.Get(R"(/communities/(leiden|bigclam|graphchi)/(\d+)/topics)",
              [&query](const httplib::Request& request,
                       httplib::Response& response) {
                const std::string algorithm = request.matches[1].str();
@@ -391,7 +413,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
             });
 
   // Cluster metadata.
-  server.Get(R"(/clusters/(leiden|bigclam))",
+  server.Get(R"(/clusters/(leiden|bigclam|graphchi))",
             [&query](const httplib::Request& request,
                       httplib::Response& response) {
               const std::string algorithm = request.matches[1].str();
@@ -399,7 +421,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
             });
 
   // Clusters containing a particular topic.
-  server.Get(R"(/clusters/(leiden|bigclam)/topics)",
+  server.Get(R"(/clusters/(leiden|bigclam|graphchi)/topics)",
             [&query](const httplib::Request& request,
                       httplib::Response& response) {
               const std::string algorithm = request.matches[1].str();
@@ -419,7 +441,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query, servi
             });
 
   // Full cluster content.
-  server.Get(R"(/clusters/(leiden|bigclam)/(\d+))",
+  server.Get(R"(/clusters/(leiden|bigclam|graphchi)/(\d+))",
             [&query](const httplib::Request& request,
                       httplib::Response& response) {
               const std::string algorithm = request.matches[1].str();

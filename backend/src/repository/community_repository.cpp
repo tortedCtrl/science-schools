@@ -89,10 +89,12 @@ CommunityRepository::ListCommunityTopics(std::string_view algorithm,
                         "ORDER BY id DESC LIMIT 1) "
                         "ORDER BY ct.weight DESC, ct.topic_id LIMIT 5",
          soci::use(community_id), soci::use(algorithm_name));
-    const auto algorithm_value =
-        algorithm_name == "bigclam"
-            ? domain::CommunityAlgorithm::kBigClam
-            : domain::CommunityAlgorithm::kLeiden;
+    auto algorithm_value = domain::CommunityAlgorithm::kLeiden;
+    if (algorithm_name == "bigclam") {
+      algorithm_value = domain::CommunityAlgorithm::kBigClam;
+    } else if (algorithm_name == "graphchi") {
+      algorithm_value = domain::CommunityAlgorithm::kGraphChi;
+    }
     std::vector<domain::CommunityTopic> topics;
     for (const soci::row& row : rows) {
       topics.push_back({.run_id = row.get<std::int64_t>(0),

@@ -198,7 +198,7 @@ constexpr auto kStatements = std::to_array<std::string_view>({
     R"sql(
       CREATE TABLE IF NOT EXISTS clustering_runs (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        algorithm TEXT NOT NULL CHECK (algorithm IN ('leiden', 'bigclam')),
+        algorithm TEXT NOT NULL CHECK (algorithm IN ('leiden', 'bigclam', 'graphchi')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     )sql",

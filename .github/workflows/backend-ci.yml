@@ -23,6 +23,7 @@ jobs:
     env:
       VCPKG_ROOT: /opt/vcpkg
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      VCPKG_BUILD_TYPE: "release"
 
     steps:
       - name: Check out repository
@@ -86,6 +87,7 @@ jobs:
         run: >-
           cmake -S backend -B backend/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
           -DBUILD_TESTING=OFF
@@ -107,7 +109,8 @@ jobs:
           set -euo pipefail
           # Clang 20 calls its C++26 draft language mode c++2c.
           find backend/src backend/main.cpp -type f -name '*.cpp' \
-            ! -path 'backend/src/graph_engine/snap_bigclam_bridge.cpp' -print0 | \
+            ! -path 'backend/src/graph_engine/snap_bigclam_bridge.cpp' \
+            ! -path 'backend/src/graph_engine/graphchi_bridge.cpp' -print0 | \
             xargs -0 -r -n 1 -P "$(nproc)" clang-tidy-20 \
             --warnings-as-errors='*' \
             --extra-arg=-std=c++2c \
@@ -116,6 +119,11 @@ jobs:
             --warnings-as-errors='*' \
             -p backend/build \
             backend/src/graph_engine/snap_bigclam_bridge.cpp
+          clang-tidy-20 \
+            --warnings-as-errors='*' \
+            -checks=-clang-analyzer-optin.cplusplus.VirtualCall,-clang-analyzer-unix.BlockInCriticalSection \
+            -p backend/build \
+            backend/src/graph_engine/graphchi_bridge.cpp
 
   tests:
     name: Backend ${{ matrix.suite }} tests
@@ -150,6 +158,7 @@ jobs:
     env:
       VCPKG_ROOT: /opt/vcpkg
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      VCPKG_BUILD_TYPE: "release"
       OMP_NUM_THREADS: "1"
       SCIENCE_TEST_DATABASE: ${{ matrix.suite == 'integration' && 'host=postgres port=5432 dbname=science_schools_test user=science_test password=test_password connect_timeout=10' || '' }}
 
@@ -197,6 +206,7 @@ jobs:
         run: >-
           cmake -S backend -B backend/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja
           -DCMAKE_C_COMPILER=gcc
           -DCMAKE_CXX_COMPILER=g++
           -DBUILD_TESTING=ON

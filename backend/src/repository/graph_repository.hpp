@@ -14,7 +14,8 @@ class GraphRepository {
   explicit GraphRepository(Database& database) : database_(database) {}
 
   Result<std::vector<domain::Edge>> ListEdges();
-  Result<domain::GraphData> GetGraph(std::string_view algorithm);
+  Result<domain::GraphData> GetGraph(std::string_view algorithm,
+                                     domain::GraphScope scope = {});
   Result<std::vector<domain::ArticleTopicInput>> GetArticleTopicInputs();
 
  private:

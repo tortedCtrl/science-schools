@@ -85,6 +85,7 @@ struct FakeAuthors {
 struct FakeGraph {
   std::string last_algorithm;
   int graph_calls{0};
+  std::size_t last_cap{0};
   Result<std::vector<Edge>> edges_result{std::vector<Edge>{}};
   Result<GraphData> graph_result{GraphData{}};
 
@@ -94,6 +95,7 @@ struct FakeGraph {
   Result<GraphData> GetGraph(std::string_view algorithm, schools::domain::GraphScope scope) {
     ++graph_calls;
     last_algorithm = algorithm;
+    last_cap = scope.cap;
     if (scope.root && graph_result) {
       return schools::graph::NeighborhoodBfs(*graph_result, *scope.root, scope.depth, scope.cap);
     }
@@ -242,6 +244,38 @@ TEST_CASE("graph response preserves overlapping community memberships") {
   CHECK(json["links"][0]["weight"] == 2);
 }
 
+TEST_CASE("full graph author limit defaults and clamps to the backend maximum") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  auto default_result = query.GetGraphJson("graphchi");
+  REQUIRE(default_result.has_value());
+  CHECK(graph.last_cap == 100'000);
+
+  auto capped_result = query.GetGraphJson("graphchi", 150'000);
+  REQUIRE(capped_result.has_value());
+  CHECK(graph.last_cap == 100'000);
+
+  auto small_result = query.GetGraphJson("graphchi", 250);
+  REQUIRE(small_result.has_value());
+  CHECK(graph.last_cap == 250);
+}
+
+TEST_CASE("full graph rejects a zero author limit") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  const auto result = query.GetGraphJson("graphchi", 0);
+
+  REQUIRE(!result.has_value());
+  CHECK(result.error().code == Errc::kInvalidArgument);
+  CHECK(graph.graph_calls == 0);
+}
+
 TEST_CASE("neighborhood rejects invalid input without loading the graph") {
   FakeAuthors authors;
   FakeGraph graph;
@@ -257,7 +291,7 @@ TEST_CASE("neighborhood rejects invalid input without loading the graph") {
   SECTION("negative depth") { depth = -1; }
   SECTION("depth exceeds limit") { depth = 4; }
   SECTION("zero cap") { cap = 0; }
-  SECTION("cap exceeds limit") { cap = 1001; }
+  SECTION("cap exceeds limit") { cap = 3001; }
 
   const auto result =
       query.GetNeighborhoodJson(algorithm, author_id, depth, cap);
@@ -265,6 +299,20 @@ TEST_CASE("neighborhood rejects invalid input without loading the graph") {
   REQUIRE(!(result.has_value()));
   CHECK(result.error().code == Errc::kInvalidArgument);
   CHECK(graph.graph_calls == 0);
+}
+
+TEST_CASE("neighborhood accepts the maximum cap of 3000") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  const auto result = query.GetNeighborhoodJson("leiden", 1, 1, 3000);
+
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error().code == Errc::kNotFound);
+  CHECK(graph.graph_calls == 1);
+  CHECK(graph.last_cap == 3000);
 }
 
 TEST_CASE("neighborhood reports an unknown author") {

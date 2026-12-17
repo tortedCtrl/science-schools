@@ -7,12 +7,13 @@ import {
   type TopicAuthorsPage,
   type TopicInfo,
 } from '../../hooks/backend';
+import type { AlgorithmMode } from '../../types';
 import './TopicExplorer.css';
 
 type ResultKind = 'clusters' | 'authors' | 'communities';
 
 type Props = {
-  algorithm: 'leiden' | 'bigclam';
+  algorithm: AlgorithmMode;
   onAuthorChoose: (authorId: number) => void;
 };
 
@@ -215,7 +216,13 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     <section className="topic-explorer" aria-label="Поиск по научным темам">
       <h3>Поиск по темам</h3>
       <p className="topic-explorer-hint">
-        Выберите тему из базы — найдём кластеры в {algorithm === 'leiden' ? 'Leiden' : 'BigCLAM'}.
+        Выберите тему из базы — найдём кластеры в{' '}
+        {algorithm === 'leiden'
+          ? 'Leiden'
+          : algorithm === 'bigclam'
+            ? 'BigCLAM'
+            : 'GraphChi'}
+        .
       </p>
 
       <label className="topic-explorer-label" htmlFor="topic-search-input">

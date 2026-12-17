@@ -363,8 +363,15 @@ std::string QueryService::SerializeGraph(const domain::GraphData& graph_data, st
   return GraphJson(response).dump();
 }
 
-Result<std::string> QueryService::GetGraphJson(std::string_view algorithm, bool preview) {
-  auto full = graph_.GetGraph(algorithm, {.root = {}, .cap = preview ? 1000U : 0U});
+Result<std::string> QueryService::GetGraphJson(std::string_view algorithm,
+                                               std::size_t max_authors) {
+  if (max_authors == 0) {
+    return MakeError(Errc::kInvalidArgument,
+                     "max_authors must be greater than zero");
+  }
+  const std::size_t author_limit =
+      std::min(max_authors, kMaxGraphAuthors);
+  auto full = graph_.GetGraph(algorithm, {.root = {}, .cap = author_limit});
   if (!full) {
     return std::unexpected(full.error());
   }
@@ -467,7 +474,7 @@ Result<std::string> QueryService::GetNeighborhoodJson(
          algorithm != "bigclam" && algorithm != "graphchi") ||
         author_id < 0 ||
         depth < 0 || depth > 3 ||
-        v_cap == 0 || v_cap > 1000) {
+        v_cap == 0 || v_cap > 3000) {
 
         return MakeError(
             Errc::kInvalidArgument,

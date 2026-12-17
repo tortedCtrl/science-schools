@@ -3,6 +3,7 @@
 #include <spdlog/spdlog.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -317,8 +318,28 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                           400);
                  return;
                }
-               SendBody(response, query.GetGraphJson(algorithm,
-                   request.get_param_value("preview") == "1"));
+               std::int64_t requested_authors =
+                   static_cast<std::int64_t>(service::kMaxGraphAuthors);
+               if (request.has_param("max_authors")) {
+                 const std::string text = request.get_param_value("max_authors");
+                 const auto [ptr, error] = std::from_chars(
+                     text.data(), text.data() + text.size(), requested_authors);
+                 if (error != std::errc{} ||
+                     ptr != text.data() + text.size() ||
+                     requested_authors <= 0) {
+                   SendJson(response,
+                            R"({"error":"max_authors must be a positive integer"})",
+                            400);
+                   return;
+                 }
+               }
+               std::size_t max_authors = static_cast<std::size_t>(
+                   std::min<std::int64_t>(requested_authors,
+                                          service::kMaxGraphAuthors));
+               if (request.get_param_value("preview") == "1") {
+                 max_authors = std::min(max_authors, std::size_t{1000});
+               }
+               SendBody(response, query.GetGraphJson(algorithm, max_authors));
              });
   
   server.Get(
@@ -360,7 +381,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
             !parse_number("v_cap", v_cap) ||
             author_id < 0 ||
             depth < 0 || depth > 3 ||
-            v_cap < 1 || v_cap > 1000) {
+            v_cap < 1 || v_cap > 3000) {
 
           SendJson(
               response,

@@ -244,6 +244,38 @@ TEST_CASE("graph response preserves overlapping community memberships") {
   CHECK(json["links"][0]["weight"] == 2);
 }
 
+TEST_CASE("full graph author limit defaults and clamps to the backend maximum") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  auto default_result = query.GetGraphJson("graphchi");
+  REQUIRE(default_result.has_value());
+  CHECK(graph.last_cap == 100'000);
+
+  auto capped_result = query.GetGraphJson("graphchi", 150'000);
+  REQUIRE(capped_result.has_value());
+  CHECK(graph.last_cap == 100'000);
+
+  auto small_result = query.GetGraphJson("graphchi", 250);
+  REQUIRE(small_result.has_value());
+  CHECK(graph.last_cap == 250);
+}
+
+TEST_CASE("full graph rejects a zero author limit") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  const auto result = query.GetGraphJson("graphchi", 0);
+
+  REQUIRE(!result.has_value());
+  CHECK(result.error().code == Errc::kInvalidArgument);
+  CHECK(graph.graph_calls == 0);
+}
+
 TEST_CASE("neighborhood rejects invalid input without loading the graph") {
   FakeAuthors authors;
   FakeGraph graph;

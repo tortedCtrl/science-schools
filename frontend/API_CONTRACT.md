@@ -161,10 +161,11 @@
 // - скачивание JSON (только type === 'person').
 
 // ----------------------------------------------------------------------------
-// GET /graph?algorithm=graphchi
-// Назначение: полный граф авторов с метками сообществ GraphChi.
-// Узлы ответа имеют ту же форму, что и в Leiden; community_id содержит метку,
-// связи передаются в links. Фронт отображает авторские узлы и рёбра напрямую.
+// GET /graph?algorithm=leiden|bigclam|graphchi
+// max_authors — необязательный query-параметр, по умолчанию 100000;
+// backend ограничивает его значением 100000. Ограничивает число авторов,
+// topics и communities не ограничиваются этим параметром.
+// Ответ содержит авторские узлы и связи; метки передаются в communities.
 // ----------------------------------------------------------------------------
 
 // GET /communities/{algorithm}/{communityId}/topics
@@ -273,8 +274,8 @@
 // УДАЛЯЕМЫЕ ЭНДПОИНТЫ
 // ============================================================================
 //
-// GET  /graph?algorithm=leiden|bigclam → заменён POST-запросами режимов.
-// GET  /graph?algorithm=graphchi      → используется для просмотра GraphChi.
+// GET  /graph?algorithm=...           → текущий endpoint чтения графа;
+//                                        max_authors ограничивает авторские узлы.
 // GET  /graph/neighborhood           → POST /graph/leiden (filters.query = String(author_gid))
 // POST /graph/by-communities         → POST /graph/leiden (filters.community_gids)
 // POST /graph/export                 → не нужен (фронт хранит полный ответ)

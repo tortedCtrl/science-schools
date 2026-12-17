@@ -61,12 +61,15 @@ export type GraphResponse = {
     memberships: Map<string, number[]>;
 };
 
+const DEFAULT_MAX_AUTHORS = 100_000;
+
 export function useGraph(
-    algorithm: AlgorithmMode
+    algorithm: AlgorithmMode,
+    maxAuthors: number = DEFAULT_MAX_AUTHORS
 ): () => Promise<GraphResponse> {
     return useCallback(async (): Promise<GraphResponse> => {
         const res = await api.get<ApiGraphResponse | null>('/graph', {
-            params: { algorithm },
+            params: { algorithm, max_authors: maxAuthors },
         });
         const data = res.data;
         if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.links)) {
@@ -117,7 +120,7 @@ export function useGraph(
                 isHidden: false,
             }));
         return { nodes, links, memberships };
-    }, [algorithm]);
+    }, [algorithm, maxAuthors]);
 }
 
 export function useCommunityTopics(

@@ -18,12 +18,12 @@
   background: var(--bg);
   box-sizing: border-box;
   transition: width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-  overflow: visible; /* ручка торчит наружу */
+  overflow: visible; /* ручки торчат наружу */
   display: flex;
   flex-direction: row;
 }
 
-.search-panel {
+.summary-panel {
   border-right: 1px solid var(--border);
 }
 
@@ -34,12 +34,14 @@
 
 /* Ширина открытого/закрытого состояния */
 .sidebar.open   { width: 340px; }
-.sidebar.closed { width: 0; } /* видно только язычок */
+.sidebar.closed { width: 0; }
+
+/* Левая (сводка/фильтры) — шире, чтобы удобно читать текст */
+.summary-panel.open { width: 480px; }
 
 /* Маленькая выпуклость-язычок */
 .sidebar-handle {
   position: absolute;
-  top: 90px;
   width: 36px;
   height: 56px;
   border: 1px solid var(--border);
@@ -56,14 +58,29 @@
   transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
-/* Левый язычок: торчит из правого края левой шторки */
-.search-panel .sidebar-handle {
+/* Два язычка левой шторки: фильтры (лупа) и сводка (документ) */
+.summary-panel .sidebar-handle {
   right: -36px;
   border-left: none;
 }
 
+.summary-panel .sidebar-handle--filters {
+  top: 90px;
+}
+
+.summary-panel .sidebar-handle--summary {
+  top: 156px; /* 90 + 56 + 10 */
+}
+
+/* Активный язычок (вкладка, которая сейчас открыта) */
+.sidebar-handle.active {
+  background: var(--accent);
+  color: #fff;
+}
+
 /* Правый язычок: торчит из левого края правой шторки */
 .info-panel .sidebar-handle {
+  top: 90px;
   left: -36px;
   border-right: none;
   border-radius: 10px 0 0 10px;
@@ -137,8 +154,8 @@
   text-align: left;
 }
 
-.form-group input[type="text"],
-.form-group input[type="number"] {
+.form-group input[type='text'],
+.form-group input[type='number'] {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -150,8 +167,8 @@
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.form-group input[type="text"]:focus,
-.form-group input[type="number"]:focus {
+.form-group input[type='text']:focus,
+.form-group input[type='number']:focus {
   border-color: var(--accent-border);
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
@@ -175,7 +192,7 @@
   font-size: 14px;
 }
 
-.form-group input[type="range"] {
+.form-group input[type='range'] {
   width: 100%;
   accent-color: var(--accent);
 }
@@ -237,73 +254,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.btn-analytics {
-  width: 100%;
-  padding: 10px 12px;
-  margin-top: 4px;
-  border: 1px dashed var(--accent-border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-h);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-analytics:hover {
-  background: var(--accent-bg);
-}
-
-.btn-analytics.active {
-  background: var(--accent);
-  color: #fff;
-  border-style: solid;
-  border-color: var(--accent);
-}
-
-/* ===================== Блоки панели ===================== */
-.analysis-actions-block {
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
-}
-
-.badge-alert {
-  display: inline-block;
-  background: #ff4d4f;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  margin-right: 4px;
-  vertical-align: middle;
-}
-
-.toggle-label {
-  display: flex !important;
-  align-items: center;
-  gap: 6px;
-}
-
-.analytics-notice {
-  margin-top: 20px;
-  padding: 10px;
-  background: var(--code-bg);
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  color: var(--text);
-  opacity: 0.85;
-  text-align: left;
-  line-height: 1.4;
-}
-
-.analytics-notice small {
-  font-size: 12px;
 }
 
 /* ===================== Правая панель ===================== */
@@ -428,67 +378,284 @@
   height: 100% !important;
 }
 
-/* ===================== Адаптив ===================== */
-@media (max-width: 1024px) {
-  .sidebar.open {
-    width: 280px;
+/* ===================== Левая панель: фильтры и сводка ===================== */
+.filters-section h2,
+.summary-section h2 {
+  font-size: 18px;
+  margin: 0 0 12px;
+  text-align: left;
+}
+
+.panel-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.panel-section h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+  color: var(--text-h);
+}
+
+.panel-actions {
+  margin-top: 16px;
+}
+
+.panel-actions .btn-submit {
+  width: 100%;
+  margin-top: 0;
+}
+
+/* Сводка ИИ — на всю высоту секции */
+.summary-section {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.summary-output {
+  flex: 1 1 auto;
+  min-height: 200px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+}
+
+.summary-output:focus {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
+.summary-button {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.summary-button:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+
+.summary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ===================== Панель действий (рейл) ===================== */
+/* При свёрнутой правой шторке — вертикально в правом нижнем углу */
+.rail-buttons {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  top: auto;
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 5;
+}
+
+.rail-btn {
+  min-width: 56px;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(30, 30, 30, 0.92);
+  color: var(--text-h);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: var(--shadow);
+  transition: background 0.15s ease, transform 0.05s ease;
+  font: inherit;
+  font-size: 13px;
+}
+
+.rail-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+
+.rail-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.rail-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.rail-btn-label {
+  white-space: nowrap;
+}
+
+/* Верхняя панель иконок в открытой правой шторке — крупнее */
+.info-toolbar {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.icon-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--text-h);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-btn svg {
+  width: 27px;
+  height: 27px;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--accent-bg);
+}
+
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-back {
+  width: 100%;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.btn-back:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ===================== Переключатель режимов ===================== */
+.mode-switch {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 15;
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  background: rgba(20, 20, 20, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  backdrop-filter: blur(6px);
+}
+
+.mode-btn {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mode-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.mode-btn:hover:not(.active) {
+  color: var(--text-h);
+}
+
+.back-to-communities-floating {
+  position: absolute;
+  top: 12px;
+  left: 160px;
+  z-index: 15;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: rgba(20, 20, 20, 0.9);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.back-to-communities-floating:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ===================== Toast ===================== */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: rgba(30, 30, 30, 0.96);
+  border: 1px solid var(--border);
+  color: var(--text-h);
+  font-size: 13px;
+  box-shadow: var(--shadow);
+  animation: toast-in 0.2s ease-out;
+  max-width: calc(100vw - 40px);
+  text-align: center;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
   }
 }
 
-@media (max-width: 768px) {
-  .app-container {
-    flex-direction: column;
-  }
-
-  .sidebar {
-    width: 100% !important;
-    height: 0;
-    overflow: visible;
-    flex-direction: column !important;
-    border-inline: none;
-    border-block: 1px solid var(--border);
-  }
-
-  .sidebar.open {
-    height: auto;
-    max-height: 45vh;
-  }
-
-  /* На мобильном язычок торчит СНИЗУ шторки */
-  .sidebar-handle {
-    top: auto;
-    bottom: -36px;
-    left: 50% !important;
-    right: auto !important;
-    transform: translateX(-50%);
-    width: 56px;
-    height: 36px;
-    border-radius: 0 0 10px 10px !important;
-    border-top: none !important;
-    border-left: 1px solid var(--border) !important;
-    border-right: 1px solid var(--border) !important;
-  }
-
-  .sidebar-handle:active {
-    transform: translateX(-50%) scale(0.95);
-  }
-
-  .graph-viewport {
-    flex: 1 1 auto;
-    min-height: 50vh;
-    border-inline: none;
-  }
-
-  .sidebar h2 {
-    font-size: 17px;
-    margin-bottom: 10px;
-  }
-}
-
-/* Модальное окно */
+/* ===================== Модалки (TopicModal) ===================== */
 .modal-overlay {
   position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background: rgba(0, 0, 0, 0.7);
   display: flex;
   align-items: center;
@@ -551,18 +718,164 @@
   border-radius: 50%;
 }
 
-/* Стили для кнопок, которые уже были */
-.btn-toggle {
-  padding: 8px 12px;
-  background: #2a2a2a;
-  border: 1px solid #444;
-  border-radius: 4px;
-  color: #ccc;
-  cursor: pointer;
-  transition: all 0.2s;
+/* ===================== Адаптив ===================== */
+
+/* Планшеты и узкие ноутбуки */
+@media (max-width: 1200px) {
+  .summary-panel.open { width: 420px; }
+  .sidebar.open { width: 320px; }
 }
 
-.btn-toggle:hover {
-  background: #333;
-  color: #fff;
+@media (max-width: 1024px) {
+  .sidebar.open { width: 300px; }
+  .summary-panel.open { width: 380px; }
+  .icon-btn { width: 46px; height: 46px; }
+  .icon-btn svg { width: 24px; height: 24px; }
+}
+
+@media (max-width: 900px) {
+  .summary-panel.open { width: 340px; }
+  .sidebar.open { width: 280px; }
+}
+
+/* Мобильные: шторки сверху/снизу, язычки снизу */
+@media (max-width: 768px) {
+  .app-container {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100% !important;
+    height: 0;
+    overflow: visible;
+    flex-direction: column !important;
+    border-inline: none;
+    border-block: 1px solid var(--border);
+  }
+
+  .sidebar.open {
+    height: auto;
+    max-height: 45vh;
+  }
+
+  /* На мобильном язычки — снизу шторки */
+  .summary-panel .sidebar-handle--filters,
+  .summary-panel .sidebar-handle--summary,
+  .info-panel .sidebar-handle {
+    top: auto;
+    bottom: -36px;
+    border-radius: 0 0 10px 10px !important;
+    border-top: none !important;
+    border-left: 1px solid var(--border) !important;
+    border-right: 1px solid var(--border) !important;
+    width: 56px;
+    height: 36px;
+  }
+
+  .summary-panel .sidebar-handle--filters {
+    left: calc(50% - 62px) !important;
+    right: auto !important;
+  }
+
+  .summary-panel .sidebar-handle--summary {
+    left: calc(50% + 6px) !important;
+    right: auto !important;
+  }
+
+  .info-panel .sidebar-handle {
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%);
+  }
+
+  .graph-viewport {
+    flex: 1 1 auto;
+    min-height: 50vh;
+    border-inline: none;
+  }
+
+  .sidebar h2 {
+    font-size: 17px;
+    margin-bottom: 10px;
+  }
+
+  .rail-buttons {
+    flex-direction: row;
+    right: auto;
+    top: auto;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .icon-btn svg {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Очень узкие экраны */
+@media (max-width: 480px) {
+  .sidebar.open {
+    width: 100% !important;
+    max-height: 55vh;
+  }
+  .summary-panel.open {
+    width: 100% !important;
+  }
+  .mode-switch {
+    top: 8px;
+    left: 8px;
+  }
+  .mode-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .back-to-communities-floating {
+    left: 8px;
+    top: 52px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .graph-status {
+    top: 12px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .rail-btn {
+    height: 38px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+}
+
+/* Широкая кнопка «Назад» в тулбаре правой шторки */
+.icon-btn--wide {
+  width: auto;
+  padding: 0 14px;
+  gap: 8px;
+}
+
+.icon-btn-label {
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* В тулбаре две кнопки занимают почти всю ширину */
+.info-toolbar {
+  display: flex;
+  gap: 10px;
+  justify-content: stretch;
+  margin-bottom: 12px;
+}
+.info-toolbar .icon-btn {
+  flex: 1 1 auto;
+}
+.info-toolbar .icon-btn:not(.icon-btn--wide) {
+  flex: 0 0 auto;
 }

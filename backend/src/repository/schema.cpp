@@ -198,8 +198,15 @@ constexpr auto kStatements = std::to_array<std::string_view>({
     R"sql(
       CREATE TABLE IF NOT EXISTS clustering_runs (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        algorithm TEXT NOT NULL CHECK (algorithm IN ('leiden', 'bigclam')),
+        algorithm TEXT NOT NULL CHECK (algorithm IN ('leiden', 'bigclam', 'graphchi')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    )sql",
+    R"sql(
+      CREATE TABLE IF NOT EXISTS snapshot_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        release_date TEXT NOT NULL,
+        download_percent DOUBLE PRECISION NOT NULL
       )
     )sql",
     R"sql(
@@ -277,6 +284,7 @@ Status EnsureSchema(Database& database) {
 
   soci::session& sql = **session;
   try {
+    sql << "SET client_min_messages TO WARNING";
     soci::transaction transaction(sql);
 
     RenameLegacyTable(sql, "author_communities", "author_communities_legacy",

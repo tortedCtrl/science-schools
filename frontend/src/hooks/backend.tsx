@@ -2,6 +2,7 @@
 import { useCallback } from 'react';
 
 import { api } from '../api';
+import type { AlgorithmMode } from '../types';
 import type { SerializableGraph } from '../utils/graph';
 
 export type CommunityTopic = {
@@ -31,7 +32,7 @@ export type ApiGraphLink = {
 };
 
 export type ApiGraphResponse = {
-    algorithm: 'leiden' | 'bigclam';
+    algorithm: AlgorithmMode;
     nodes: ApiGraphNode[] | null;
     links: ApiGraphLink[] | null;
 };
@@ -61,7 +62,7 @@ export type GraphResponse = {
 };
 
 export function useGraph(
-    algorithm: 'leiden' | 'bigclam'
+    algorithm: AlgorithmMode
 ): () => Promise<GraphResponse> {
     return useCallback(async (): Promise<GraphResponse> => {
         const res = await api.get<ApiGraphResponse | null>('/graph', {
@@ -120,7 +121,7 @@ export function useGraph(
 }
 
 export function useCommunityTopics(
-    algorithm: 'leiden' | 'bigclam',
+    algorithm: AlgorithmMode,
     communityId: number | null
 ): () => Promise<CommunityTopic[]> {
     return useCallback(async () => {
@@ -133,7 +134,7 @@ export function useCommunityTopics(
 }
 
 export async function fetchNeighborhood(
-    algorithm: 'leiden' | 'bigclam',
+    algorithm: AlgorithmMode,
     authorId: number,
     depth: number,
     cap: number
@@ -268,7 +269,7 @@ export async function fetchTopics(): Promise<TopicInfo[]> {
 }
 
 export async function fetchClustersByTopic(
-    algorithm: 'leiden' | 'bigclam',
+    algorithm: AlgorithmMode,
     topicId: string
 ): Promise<TopicCluster[]> {
     const response = await api.get<TopicCluster[]>(

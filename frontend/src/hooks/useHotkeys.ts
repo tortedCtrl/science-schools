@@ -1,8 +1,9 @@
 // src/hooks/useHotkeys.ts
 import { useEffect } from 'react';
+import type { AlgorithmMode } from '../types';
 
 export interface UseHotkeysParams {
-  algorithmMode: 'leiden' | 'bigclam';
+  algorithmMode: AlgorithmMode;
   highlightedNodeIds: ReadonlySet<string>;
   drilldownActive: boolean;
   drilldownCommunityIds: number[] | null;
@@ -10,7 +11,7 @@ export interface UseHotkeysParams {
 
   visibleCommunityIds: string[];
 
-  switchAlgorithmMode: (mode: 'leiden' | 'bigclam') => void;
+  switchAlgorithmMode: (mode: AlgorithmMode) => void;
   backToCommunities: () => void;
   onEnterDrilldown: (ids: number[]) => void;
   onEscape: () => void;
@@ -80,12 +81,15 @@ export function useHotkeys(params: UseHotkeysParams) {
         return;
       }
 
-      // Tab — переключить BigCLAM ↔ Leiden.
+      // Tab — переключить алгоритм.
       if (e.key === 'Tab') {
         e.preventDefault();
-        switchAlgorithmMode(
-          algorithmMode === 'bigclam' ? 'leiden' : 'bigclam'
-        );
+        const nextMode: Record<AlgorithmMode, AlgorithmMode> = {
+          leiden: 'bigclam',
+          bigclam: 'graphchi',
+          graphchi: 'leiden',
+        };
+        switchAlgorithmMode(nextMode[algorithmMode]);
         return;
       }
 

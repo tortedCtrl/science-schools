@@ -62,7 +62,7 @@ export function useNodeCanvasObject({
         } else {
           sectorColors = matched.map((c) => drilldownColors.get(c)!);
         }
-      } else if (algorithmMode === 'leiden' && node.community_id != null) {
+      } else if (algorithmMode !== 'bigclam' && node.community_id != null) {
         fillColor = `hsl(${(node.community_id * 137.508) % 360} 70% 55%)`;
       } else {
         fillColor = node.type === 'project' ? '#52c41a' : '#1890ff';

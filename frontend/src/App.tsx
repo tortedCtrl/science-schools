@@ -52,6 +52,7 @@ const isCommunityNode = (n: GraphNode): boolean =>
 export default function App() {
   const fetchLeidenData = useGraph('leiden');
   const fetchBigClamData = useGraph('bigclam');
+  const fetchGraphChiData = useGraph('graphchi');
 
   const [algorithmMode, setAlgorithmMode] = useState<AlgorithmMode>('bigclam');
 
@@ -117,7 +118,7 @@ export default function App() {
   );
   const displayedMemberships =
     topicNeighborhoodMemberships ??
-    (algorithmMode === 'bigclam' ? memberships : EMPTY_MEMBERSHIPS);
+    (algorithmMode !== 'leiden' ? memberships : EMPTY_MEMBERSHIPS);
 
   const bigClamCommunities = useBigClamCommunities(rawGraph, memberships);
 
@@ -226,23 +227,38 @@ export default function App() {
           await reloadLeidenGraph();
           return;
         }
+        if (algorithmMode === 'bigclam') {
+          const { memberships: membershipMap, nodes, links } =
+            await fetchBigClamData();
+          if (!isMounted) return;
+          setMemberships(membershipMap);
+          const full = { nodes, links };
+          lastFullJsonRef.current = full;
+          setRawGraph(full);
+          setGraphStatus(
+            nodes.length === 0 || membershipMap.size === 0 ? 'empty' : 'ready'
+          );
+          if (drilldownActive && fullGraphData.nodes.length === 0) {
+            void reloadLeidenGraph();
+          }
+          return;
+        }
+
         const { memberships: membershipMap, nodes, links } =
-          await fetchBigClamData();
+          await fetchGraphChiData();
         if (!isMounted) return;
         setMemberships(membershipMap);
         const full = { nodes, links };
         lastFullJsonRef.current = full;
-        setRawGraph(full);
-        setGraphStatus(
-          nodes.length === 0 || membershipMap.size === 0 ? 'empty' : 'ready'
-        );
-        if (drilldownActive && fullGraphData.nodes.length === 0) {
-          void reloadLeidenGraph();
-        }
+        setGraphData(full);
+        setGraphStatus(nodes.length === 0 ? 'empty' : 'ready');
       } catch (error) {
-        console.error('BigCLAM graph error:', error);
+        console.error(`${algorithmMode} graph error:`, error);
         setMemberships(new Map());
         setRawGraph({ nodes: [], links: [] });
+        if (algorithmMode === 'graphchi') {
+          setGraphData({ nodes: [], links: [] });
+        }
         setGraphStatus('error');
       } finally {
         if (isMounted) setLoading(false);
@@ -255,6 +271,7 @@ export default function App() {
   }, [
     algorithmMode,
     fetchBigClamData,
+    fetchGraphChiData,
     reloadLeidenGraph,
     drilldownActive,
     fullGraphData.nodes.length,
@@ -284,7 +301,7 @@ export default function App() {
     let source: GraphData;
     if (topicNeighborhood !== null) {
       source = topicNeighborhood;
-    } else if (drilldownGraph !== null) {
+    } else if (algorithmMode !== 'graphchi' && drilldownGraph !== null) {
       source = drilldownGraph;
     } else if (algorithmMode === 'bigclam') {
       source = bigClamCommunities;
@@ -476,7 +493,7 @@ export default function App() {
     setTopicNeighborhood(null);
     setTopicNeighborhoodMemberships(null);
 
-    if (algorithmMode === 'bigclam') {
+    if (algorithmMode !== 'leiden') {
       if (!searchName.trim()) return;
 
       pendingSearchRef.current = true;
@@ -819,6 +836,15 @@ export default function App() {
           <button
             type="button"
             className={`mode-btn ${
+              algorithmMode === 'graphchi' ? 'active' : ''
+            }`}
+            onClick={() => switchAlgorithmMode('graphchi')}
+          >
+            GraphChi
+          </button>
+          <button
+            type="button"
+            className={`mode-btn ${
               algorithmMode === 'leiden' ? 'active' : ''
             }`}
             onClick={() => switchAlgorithmMode('leiden')}
@@ -872,7 +898,9 @@ export default function App() {
           <div className="graph-status graph-status-empty">
             {algorithmMode === 'bigclam'
               ? 'Результаты BigCLAM ещё не рассчитаны или отсутствуют'
-              : 'Данные отсутствуют или ещё обрабатываются сервером'}
+              : algorithmMode === 'graphchi'
+                ? 'Результаты GraphChi ещё не рассчитаны или отсутствуют'
+                : 'Данные отсутствуют или ещё обрабатываются сервером'}
           </div>
         )}
       </div>

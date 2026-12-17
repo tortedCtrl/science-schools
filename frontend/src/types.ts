@@ -1,5 +1,5 @@
 // src/types.ts
-export type AlgorithmMode = 'leiden' | 'bigclam';
+export type AlgorithmMode = 'leiden' | 'bigclam' | 'graphchi';
 export type ColorMode = 'type' | 'geo';
 
 export type GraphNode = {

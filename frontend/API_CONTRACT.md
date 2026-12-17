@@ -3,7 +3,7 @@
 // ============================================================================
 //
 // ОБЩИЕ ПРИНЦИПЫ
-// - Все графовые эндпоинты — POST, тело JSON.
+// - Для отображения GraphChi используется GET /graph?algorithm=graphchi.
 // - Все графовые ответы — единый ApiGraphResponse.
 // - v_cap — лимит на отображение, не на скачивание. Лимит на скачивание сделаете на бэкенде есои чо, для ai сводки в том числе
 // - В ответах НЕТ локальных id (id, community_id). Только gid (глобальные стабильные id).
@@ -11,20 +11,20 @@
 // - type узла: 'person' | 'community'. В Leiden — только 'person'.
 // - Поиск по имени автора — только Leiden, переключает режим на Leiden.
 // - Поиск только по фильтрам (без имени) — в текущем режиме, режим не меняет.
-// - gid стабилен между /graph/leiden, /graph/bigclam и /communities/.../topics.
+// - GraphChi возвращает авторские узлы и рёбра с метками сообществ.
 
 // ============================================================================
 // МОДЕЛИ
 // ============================================================================
 
-// Автор (type: 'person'). Встречается в обоих режимах.
+// Автор (type: 'person'). Используется в режимах Leiden и GraphChi.
 {
   "author_gid": 42,                  // number, стабильный id автора
   "name": "Кузнецова 3",             // string, отображаемое имя
   "type": "person",                  // 'person'
   "cluster_id": 3,                   // number | null, id кластера Leiden (только Leiden; для будущей подсветки)
   "institution_name": "СПбГУ",       // string | null, организация
-  "community_gids": [1027, 2041]     // number[], принадлежность к сообществам (только BigCLAM; в Leiden отсутствует)
+  "community_gids": [1027, 2041]     // number[], принадлежность к сообществам
 }
 
 // Сообщество (type: 'community'). Встречается только в BigCLAM.
@@ -44,7 +44,7 @@
 
 // ApiGraphResponse — единый ответ всех графовых эндпоинтов.
 {
-  "algorithm": "leiden",             // 'leiden' | 'bigclam'
+  "algorithm": "leiden",             // 'leiden' | 'bigclam' | 'graphchi'
   "nodes": [ /* person[] и/или community[] */ ],
   "links": [ /* связи */ ],
   "main_node_id": 42                 // number | null, gid главной найденной вершины (для подсветки)
@@ -161,9 +161,15 @@
 // - скачивание JSON (только type === 'person').
 
 // ----------------------------------------------------------------------------
+// GET /graph?algorithm=graphchi
+// Назначение: полный граф авторов с метками сообществ GraphChi.
+// Узлы ответа имеют ту же форму, что и в Leiden; community_id содержит метку,
+// связи передаются в links. Фронт отображает авторские узлы и рёбра напрямую.
+// ----------------------------------------------------------------------------
+
 // GET /communities/{algorithm}/{communityId}/topics
 // Назначение: темы сообщества для правой шторки.
-// Параметры: algorithm — 'leiden' | 'bigclam'; communityId — значение community_gid.
+// Параметры: algorithm — 'leiden' | 'bigclam' | 'graphchi'; communityId — ID сообщества.
 // Имя параметра communityId не меняем, но передаётся gid.
 // ----------------------------------------------------------------------------
 
@@ -267,7 +273,8 @@
 // УДАЛЯЕМЫЕ ЭНДПОИНТЫ
 // ============================================================================
 //
-// GET  /graph?algorithm=...          → POST /graph/leiden, POST /graph/bigclam
+// GET  /graph?algorithm=leiden|bigclam → заменён POST-запросами режимов.
+// GET  /graph?algorithm=graphchi      → используется для просмотра GraphChi.
 // GET  /graph/neighborhood           → POST /graph/leiden (filters.query = String(author_gid))
 // POST /graph/by-communities         → POST /graph/leiden (filters.community_gids)
 // POST /graph/export                 → не нужен (фронт хранит полный ответ)
@@ -302,6 +309,10 @@
 //   Отображаются только type === 'community' (id = "community-<community_gid>",
 //   name = "Сообщество <community_gid>"). Авторы держатся для скачивания.
 //
+// Режим GraphChi:
+//   GET /graph?algorithm=graphchi.
+//   Авторские узлы и связи показываются напрямую; цвет узла соответствует метке.
+//
 // Поиск по имени:
 //   Leiden:  POST /graph/leiden с filters.query. Подсветка main_node_id.
 //   BigCLAM: подсказка «режим будет переключён в Leiden»,
@@ -327,6 +338,7 @@
 //
 // Сводка ИИ:
 //   POST /ai/summary с полным графом (lastFullJsonRef).
+//   Для GraphChi пока не поддерживается.
 //
 // Темы сообщества:
 //   GET /communities/{algorithm}/{communityId}/topics, communityId = community_gid.

@@ -1,7 +1,7 @@
 // src/constants.ts
 
 // Максимум вершин, отображаемых на фронте.
-export const MAX_DISPLAYED_NODES = 128;
+export const MAX_DISPLAYED_NODES = 3000;
 
 // Двойной клик: окно между кликами.
 export const DOUBLE_CLICK_MS = 250;

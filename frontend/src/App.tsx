@@ -520,8 +520,8 @@ export default function App() {
 
   const handleTopicAuthorChoose = async (authorId: number) => {
     const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
-    if (!Number.isInteger(cap) || cap < 1 || cap > 1000) {
-      showToast('Лимит вершин должен быть от 1 до 1000.');
+    if (!Number.isInteger(cap) || cap < 1 || cap > MAX_DISPLAYED_NODES) {
+      showToast(`Лимит вершин должен быть от 1 до ${MAX_DISPLAYED_NODES}.`);
       return;
     }
 

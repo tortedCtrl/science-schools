@@ -467,7 +467,7 @@ Result<std::string> QueryService::GetNeighborhoodJson(
          algorithm != "bigclam" && algorithm != "graphchi") ||
         author_id < 0 ||
         depth < 0 || depth > 3 ||
-        v_cap == 0 || v_cap > 1000) {
+        v_cap == 0 || v_cap > 3000) {
 
         return MakeError(
             Errc::kInvalidArgument,

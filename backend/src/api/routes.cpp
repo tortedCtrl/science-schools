@@ -360,7 +360,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
             !parse_number("v_cap", v_cap) ||
             author_id < 0 ||
             depth < 0 || depth > 3 ||
-            v_cap < 1 || v_cap > 1000) {
+            v_cap < 1 || v_cap > 3000) {
 
           SendJson(
               response,

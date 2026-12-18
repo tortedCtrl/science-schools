@@ -33,6 +33,8 @@ int HttpStatus(Errc code) {
       return 400;
     case Errc::kNotFound:
       return 404;
+    case Errc::kNotImplemented:
+      return 501;
     case Errc::kUnavailable:
       return 503;
     default:

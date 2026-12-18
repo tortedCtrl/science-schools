@@ -111,13 +111,16 @@ void InsertArticles(soci::session& sql,
                     std::span<const domain::Article> articles) {
   std::vector<std::string> ids;
   std::vector<std::string> titles;
+  std::vector<std::string> abstracts;
   std::vector<std::int32_t> years;
   ids.reserve(articles.size());
   titles.reserve(articles.size());
+  abstracts.reserve(articles.size());
   years.reserve(articles.size());
   for (const domain::Article& article : articles) {
     ids.push_back(article.openalex_id);
     titles.push_back(article.title);
+    abstracts.push_back(article.abstract);
     years.push_back(article.year);
   }
 
@@ -125,12 +128,15 @@ void InsertArticles(soci::session& sql,
     const std::size_t end = std::min(offset + kBulkChunkSize, ids.size());
     auto id_chunk = Slice(ids, offset, end);
     auto title_chunk = Slice(titles, offset, end);
+    auto abstract_chunk = Slice(abstracts, offset, end);
     auto year_chunk = Slice(years, offset, end);
     soci::statement statement =
-        (sql.prepare << "INSERT INTO author_meta_articles (id, title, year) "
-                        "VALUES (:id, LEFT(:title, 512), :year) "
+        (sql.prepare << "INSERT INTO author_meta_articles "
+                        "(id, title, abstract_text, year) "
+                        "VALUES (:id, LEFT(:title, 512), :abstract_text, :year) "
                         "ON CONFLICT DO NOTHING",
-         soci::use(id_chunk), soci::use(title_chunk), soci::use(year_chunk));
+         soci::use(id_chunk), soci::use(title_chunk), soci::use(abstract_chunk),
+         soci::use(year_chunk));
     statement.execute(true);
   }
 }

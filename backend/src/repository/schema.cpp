@@ -168,8 +168,13 @@ constexpr auto kStatements = std::to_array<std::string_view>({
       CREATE TABLE IF NOT EXISTS author_meta_articles (
         id VARCHAR(64) PRIMARY KEY,
         title VARCHAR(512) NOT NULL,
+        abstract_text TEXT NOT NULL DEFAULT '',
         year INTEGER
       )
+    )sql",
+    R"sql(
+      ALTER TABLE author_meta_articles
+        ADD COLUMN IF NOT EXISTS abstract_text TEXT NOT NULL DEFAULT ''
     )sql",
     R"sql(
       CREATE TABLE IF NOT EXISTS author_to_article (

@@ -27,6 +27,7 @@
 #include "common/error.hpp"
 #include "domain/models.hpp"
 #include "openalex/snapshot_reader.hpp"
+#include "repository/article_search_repository.hpp"
 #include "repository/author_repository.hpp"
 #include "repository/bulk_insert.hpp"
 #include "repository/community_repository.hpp"
@@ -150,6 +151,7 @@ struct Fixture {
     biology.score = 0.2;
     const Article first{.openalex_id = "W1",
                         .title = "First publication",
+                        .abstract = "Computer vision for medical images",
                         .year = 2020,
                         .topics = {vision, biology}};
     vision.score = 0.4;
@@ -486,6 +488,9 @@ TEST_CASE("PostgreSQL graph round trip preserves authors weights and articles",
   CHECK(author_card.articles.at(0).year == 2025);
   CHECK(author_card.articles.at(1).openalex_id == "W1");
   CHECK(author_card.articles.at(1).title == "First publication");
+  CHECK(author_card.articles.at(1).abstract ==
+        "Computer vision for medical images");
+  CHECK(author_card.articles.at(0).abstract.empty());
 }
 
 TEST_CASE("PostgreSQL article topic join does not multiply authors or topics",
@@ -527,6 +532,59 @@ TEST_CASE("PostgreSQL article topic join does not multiply authors or topics",
   CHECK(topic.get<std::string>(1) == "S1");
   CHECK(topic.get<std::string>(2) == "F1");
   CHECK(topic.get<std::string>(3) == "D1");
+}
+
+TEST_CASE("semantic article matches map to current Leiden and BigCLAM runs",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Seed();
+  schools::repository::ArticleSearchRepository search{fixture.database};
+  const std::vector<schools::repository::SimilarArticle> matches{
+      {.article_id = "W1", .similarity = 0.9},
+      {.article_id = "W2", .similarity = 0.8},
+      {.article_id = "W1", .similarity = 0.7}};
+
+  const std::vector<Membership> leiden{{.author_id = 0, .community_id = 7},
+                                       {.author_id = 1, .community_id = 7},
+                                       {.author_id = 2, .community_id = 8}};
+  const std::vector<Membership> bigclam{{.author_id = 0, .community_id = 7},
+                                        {.author_id = 0, .community_id = 8},
+                                        {.author_id = 1, .community_id = 7},
+                                        {.author_id = 2, .community_id = 8}};
+  RequireSuccess(fixture.communities.SaveLeidenResults(leiden, {}));
+  RequireSuccess(fixture.communities.SaveBigClamResults(bigclam, {}));
+
+  const auto leiden_result = search.MapToCommunities(matches, "leiden");
+  RequireSuccess(leiden_result);
+  REQUIRE(leiden_result->size() == 2);
+  CHECK(leiden_result->at(0).community_id == 7);
+  CHECK(leiden_result->at(0).matched_author_ids ==
+        std::vector<std::int32_t>{0, 1});
+  CHECK(leiden_result->at(0).matched_article_count == 2);
+  CHECK(leiden_result->at(1).community_id == 8);
+  CHECK(leiden_result->at(1).matched_author_ids ==
+        std::vector<std::int32_t>{2});
+  CHECK(leiden_result->at(1).matched_article_count == 1);
+
+  const auto bigclam_result = search.MapToCommunities(matches, "bigclam");
+  RequireSuccess(bigclam_result);
+  REQUIRE(bigclam_result->size() == 2);
+  CHECK(bigclam_result->at(0).matched_author_ids ==
+        std::vector<std::int32_t>{0, 1});
+  CHECK(bigclam_result->at(1).matched_author_ids ==
+        std::vector<std::int32_t>{0, 2});
+  CHECK(bigclam_result->at(0).matched_article_count == 2);
+  CHECK(bigclam_result->at(1).matched_article_count == 2);
+
+  const std::vector<Membership> newer_leiden{
+      {.author_id = 2, .community_id = 9}};
+  RequireSuccess(fixture.communities.SaveLeidenResults(newer_leiden, {}));
+  const auto latest = search.MapToCommunities(matches, "leiden");
+  RequireSuccess(latest);
+  REQUIRE(latest->size() == 1);
+  CHECK(latest->front().community_id == 9);
+  CHECK(latest->front().matched_author_ids == std::vector<std::int32_t>{2});
+  CHECK(latest->front().matched_article_count == 1);
 }
 
 TEST_CASE(

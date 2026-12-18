@@ -51,7 +51,8 @@ jobs:
             flex \
             lsb-release \
             software-properties-common \
-            gnupg
+            gnupg \
+            libsentencepiece-dev
 
       - name: Install clang-tidy
         shell: bash
@@ -185,7 +186,8 @@ jobs:
             zip \
             python3 \
             bison \
-            flex
+            flex \
+            libsentencepiece-dev
 
       - name: Set up vcpkg
         shell: bash

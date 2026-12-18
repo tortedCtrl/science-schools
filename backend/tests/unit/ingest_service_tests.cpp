@@ -234,6 +234,7 @@ Work MakeWork(std::string id, std::vector<std::string> authors) {
   Work work{};
   work.openalex_id = std::move(id);
   work.title = "Shared publication";
+  work.abstract = "Computer vision for medical images";
   work.year = 2025;
   work.author_ids = std::move(authors);
   ArticleTopic topic{};
@@ -360,6 +361,8 @@ TEST_CASE("ingest creates every coauthor pair and consistent article links") {
   REQUIRE(fixture.repository.articles.size() == 1);
   CHECK(fixture.repository.articles[0].openalex_id == "W1");
   CHECK(fixture.repository.articles[0].title == "Shared publication");
+  CHECK(fixture.repository.articles[0].abstract ==
+        "Computer vision for medical images");
   CHECK(fixture.repository.articles[0].year == 2025);
   REQUIRE(fixture.repository.articles[0].topics.size() == 1);
   CHECK(fixture.repository.articles[0].topics[0].score == Catch::Approx(0.8));

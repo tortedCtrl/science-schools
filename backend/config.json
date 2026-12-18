@@ -5,6 +5,7 @@
   "backend_host": "0.0.0.0",
   "backend_port": 8080,
   "frontend_port": "5173",
+  "semantic_model_dir": "models/e5",
   "ingest_max_authors": 200000,
   "ingest_author_page_size": 100,
   "ingest_work_page_size": 50,

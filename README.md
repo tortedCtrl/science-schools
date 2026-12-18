@@ -123,6 +123,50 @@ ctest --test-dir backend/build -L '^integration$' --output-on-failure
 `SCIENCE_TEST_DATABASE` не задана, PostgreSQL-тесты пропускаются. В CI эта
 переменная задаётся в workflow автоматически.
 
+## C++ модуль векторизации текста
+
+`backend_embeddings` использует ONNX Runtime и SentencePiece, чтобы получить
+вектор через `intfloat/multilingual-e5-small`. `E5Embedder::Embed` принимает
+текст запроса или статьи, добавляет нужный префикс `query: ` или `passage: `,
+усредняет выход модели и нормализует вектор размерности 384. Сервер загружает
+модель один раз при запуске из `semantic_model_dir` в `backend/config.json`;
+путь можно переопределить переменной `SEMANTIC_MODEL_DIR`. Если файлы модели
+отсутствуют, сервер завершится с ошибкой. Docker-образ включает модель и
+необходимые библиотеки. `GET /search/semantic?q=...&algorithm=leiden|bigclam`
+проверяет запрос и создаёт его вектор. Пока индекс и поиск статей не подключены,
+на корректный запрос он отвечает HTTP 501; подключение поиска отмечено
+`TODO #86`. Контракт поиска статей —
+`ArticleSearchRepository::FindSimilarArticles(embedding, limit)`: он должен
+вернуть ID статей с оценками сходства. Связи найденных статей с авторами и
+актуальными сообществами уже читаются из PostgreSQL. После реализации поиска
+статей ответ будет содержать массив до 20 `communities` с `community_id`,
+`matched_author_ids` и `matched_article_count`, а также общее число найденных
+сообществ `total_communities`. Векторный индекс пока не реализован.
+
+Для теста с реальной моделью нужны два файла, которые не входят в Git:
+
+```bash
+mkdir -p backend/models/e5
+curl -L --fail https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/onnx/model_O4.onnx -o backend/models/e5/model_O4.onnx
+curl -L --fail https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/onnx/sentencepiece.bpe.model -o backend/models/e5/sentencepiece.bpe.model
+```
+
+Проверка с реальной моделью:
+
+```bash
+SCIENCE_E5_MODEL_DIR="$(pwd)/backend/models/e5" \
+  ctest --test-dir backend/build \
+  -R '^(embedding:|semantic route:)' --output-on-failure
+```
+
+ONNX Runtime C++ SDK скачивается при конфигурации CMake. Если он установлен
+локально, можно передать `-DONNXRUNTIME_ROOT=/путь/к/SDK`.
+
+Импорт статей через OpenAlex API или снапшот восстанавливает текст аннотации
+из `abstract_inverted_index` и сохраняет его в PostgreSQL. Если OpenAlex не
+предоставил аннотацию, поле остаётся пустым. Уже импортированные статьи
+получат аннотации после повторного импорта.
+
 ## REST API
 
 `GET /graph/options` возвращает выбранные в конфиге алгоритмы и флаг `preview`. Для снапшота интерфейс запрашивает `/graph?preview=1` и показывает подграф первых 1000 авторов по ID. Поиск по имени или ID работает по всей базе. Без параметра `preview` запрос возвращает полный граф и может потребовать много памяти.

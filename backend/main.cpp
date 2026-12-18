@@ -5,20 +5,25 @@
 #include <string>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 #include "api/routes.hpp"
+#include "api/semantic_routes.hpp"
 #include "common/config.hpp"
 #include "common/scoped_timer.hpp"
 #include "openalex/snapshot_manifest.hpp"
 #include "repository/author_repository.hpp"
+#include "repository/article_search_repository.hpp"
 #include "repository/community_repository.hpp"
 #include "repository/database.hpp"
 #include "repository/graph_repository.hpp"
 #include "repository/ingest_repository.hpp"
 #include "repository/schema.hpp"
+#include "semantic/e5_embedder.hpp"
 #include "service/ingest_service.hpp"
 #include "service/openalex_ingest_source.hpp"
 #include "service/query_service.hpp"
@@ -84,8 +89,25 @@ int main() {
     }
   }
 
+  std::unique_ptr<schools::semantic::E5Embedder> embedding_model{};
+  if (!config->semantic_model_dir.empty()) {
+    auto loaded =
+        schools::semantic::E5Embedder::Load(config->semantic_model_dir);
+    if (!loaded) {
+      spdlog::error("Semantic model initialization failed: {}",
+                    loaded.error().message);
+      return 1;
+    }
+    embedding_model = std::move(*loaded);
+    spdlog::info("Semantic model loaded");
+  }
+
   httplib::Server server;
+  schools::repository::ArticleSearchRepository article_search_repository{
+      database};
   schools::api::RegisterRoutes(server, query_service, ai_service, *config);
+  schools::api::RegisterSemanticRoutes(server, embedding_model.get(),
+                                       article_search_repository);
 
   const std::string frontend_port = config->frontend_port;
   server.set_post_routing_handler(

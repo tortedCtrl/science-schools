@@ -16,6 +16,7 @@ target_sources(
     openalex/snapshot_manifest.cpp
     openalex/snapshot_reader.cpp
     repository/author_repository.cpp
+    repository/article_search_repository.cpp
     repository/community_repository.cpp
     repository/community_write.cpp
     repository/database.cpp

@@ -32,6 +32,7 @@ struct Config {
   std::string backend_host;
   int backend_port{};
   std::string frontend_port;
+  std::string semantic_model_dir;
 
   int ingest_max_authors{};
   int ingest_author_page_size{};

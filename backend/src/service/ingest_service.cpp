@@ -253,6 +253,7 @@ Result<PreparedGraph> PrepareGraph(
     const domain::Work& work = get_work(entry);
     domain::Article article{.openalex_id = work.openalex_id,
                             .title = work.title,
+                            .abstract = work.abstract,
                             .year = work.year,
                             .topics = work.topics};
     domain::ArticleTopicInput topic_input{

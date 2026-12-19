@@ -27,4 +27,7 @@ Result<std::vector<domain::Work>> ParseWorks(
     std::string_view body,
     const std::unordered_set<std::string>& selected_authors);
 
+Result<std::unordered_set<std::string>> ParseRussianAuthorIds(
+    const nlohmann::json& item);
+
 }  // namespace schools::openalex

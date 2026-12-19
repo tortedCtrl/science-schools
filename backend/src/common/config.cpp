@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <filesystem>
 
 namespace schools {
 namespace {
@@ -135,9 +136,26 @@ Result<Config> Config::Load() {
           "ingestion.source must be api, database or snapshot");
     }
     config.snapshot_download_percent = 100.0;
+    config.snapshot_storage_dir =
+        "/var/lib/science-schools/snapshot";
+
     if (config.ingestion_source == IngestionSource::kSnapshot) {
+      const auto& snapshot = json.at("snapshot");
+
       config.snapshot_download_percent =
-          json.at("snapshot").at("download_percent").get<double>();
+          snapshot.at("download_percent").get<double>();
+
+      config.snapshot_storage_dir =
+          snapshot.value(
+              "storage_dir",
+              "/var/lib/science-schools/snapshot");
+
+      if (config.snapshot_storage_dir.empty() ||
+          !std::filesystem::path(config.snapshot_storage_dir).is_absolute()) {
+        throw std::invalid_argument(
+            "snapshot.storage_dir must be a non-empty absolute path");
+      }
+
       if (!std::isfinite(config.snapshot_download_percent) ||
           config.snapshot_download_percent <= 0.0 ||
           config.snapshot_download_percent > 100.0) {

@@ -53,8 +53,14 @@ RUN --mount=type=cache,target=/root/.ccache \
     && cmake --build build \
     && find /usr/local /usr -name 'libgomp.so.1' -exec cp {} /tmp/libgomp.so.1 \; -quit
 
+RUN mkdir -p /var/lib/science-schools/snapshot \
+    && chown -R 65532:65532 /var/lib/science-schools
 # Образ для исполнения
 FROM gcr.io/distroless/cc-debian12 AS runtime
+
+COPY --from=builder --chown=65532:65532 \
+    /var/lib/science-schools \
+    /var/lib/science-schools
 
 COPY --from=builder /tmp/libgomp.so.1 /usr/lib/x86_64-linux-gnu/
 COPY --from=builder /opt/snap/examples/bigclam/bigclam /usr/local/bin/bigclam

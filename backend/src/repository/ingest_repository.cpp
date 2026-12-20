@@ -26,6 +26,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <deque>
 
 #include "openalex/snapshot_reader.hpp"
 #include "repository/bulk_insert.hpp"
@@ -279,100 +280,360 @@ std::string SerializeSnapshotWork(const openalex::ParsedWork& record) {
       {"topics", std::move(topics)}}.dump();
 }
 
-// A download owns its temporary file until the database writer consumes it.
-using SnapshotBuffer = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
-
-Result<SnapshotBuffer> DownloadSnapshotFile(
-    const std::string& url, std::atomic<std::uint64_t>& received) {
-  constexpr std::size_t kBatchBytes = std::size_t{4} * 1024 * 1024;
-  for (int attempt = 1; ; ++attempt) {
-    // A retry starts at byte zero. Discard progress from the failed attempt.
-    received.store(0, std::memory_order_relaxed);
-    SnapshotBuffer file{std::tmpfile(), &std::fclose};
-    if (!file) {
-      return MakeError(Errc::kInternal, "cannot create snapshot buffer");
-    }
-    std::string batch{"["};
-    const auto flush = [&]() -> Status {
-      if (batch.size() == 1) {
+Status StageSnapshotBatch(
+    soci::session& sql,
+    const std::string& batch,
+    std::int64_t file_index
+) {
+    if (batch == "[]") {
         return {};
-      }
-      batch += ']';
-      const auto bytes = batch.size();
-      if (std::fwrite(&bytes, sizeof(bytes), 1, file.get()) != 1 ||
-          std::fwrite(batch.data(), 1, bytes, file.get()) != bytes) {
-        return MakeError(Errc::kInternal, "cannot write snapshot buffer");
-      }
-      batch = "[";
-      return {};
-    };
-    const auto loaded = openalex::StreamSnapshotWorksFile(
-        url, [&](const openalex::ParsedWork& record) -> Status {
-          const auto row = SerializeSnapshotWork(record);
-          if (batch.size() + row.size() > kBatchBytes) {
-            if (auto saved = flush(); !saved) {
-              return saved;
-            }
-          }
-          if (batch.size() > 1) {
-            batch += ',';
-          }
-          batch += row;
-          return {};
-        }, &received);
-    if (!loaded) {
-      if (attempt >= 3 || (loaded.error().code != Errc::kNetwork &&
-                           loaded.error().code != Errc::kParse)) {
-        return std::unexpected(loaded.error());
-      }
-      spdlog::warn("Retrying snapshot file after attempt {}: {}", attempt,
-                   loaded.error().message);
-      continue;
     }
-    if (auto saved = flush(); !saved) {
-      return std::unexpected(saved.error());
-    }
-    if (std::fflush(file.get()) != 0 || std::fseek(file.get(), 0, SEEK_SET) != 0) {
-      return MakeError(Errc::kInternal, "cannot rewind snapshot buffer");
-    }
-    return file;
-  }
-}
 
-Status StageSnapshotFile(soci::session& sql, std::FILE* file,
-                         std::int64_t file_index) {
-  std::string batch;
-  std::size_t bytes{};
-  while (true) {
-    const auto read = std::fread(&bytes, 1, sizeof(bytes), file);
-    if (read == 0 && std::feof(file) != 0) {
-      return {};
-    }
-    if (read != sizeof(bytes)) {
-      return MakeError(Errc::kInternal, "invalid snapshot batch header");
-    }
-    batch.resize(bytes);
-    if (std::fread(batch.data(), 1, bytes, file) != bytes) {
-      return MakeError(Errc::kInternal, "incomplete snapshot batch");
-    }
-    // PostgreSQL cannot update a row twice in one INSERT. Keep the first
-    // occurrence in this batch, then prefer the earliest file across batches.
     sql << R"sql(
         INSERT INTO snapshot_works (work_id, work, file_index)
         SELECT work_id, item, :file_index
         FROM (
-          SELECT DISTINCT ON (item->>'id') item->>'id' AS work_id, item, ordinal
-          FROM jsonb_array_elements(CAST(:batch AS jsonb))
-               WITH ORDINALITY AS records(item, ordinal)
-          ORDER BY item->>'id', ordinal
+            SELECT DISTINCT ON (item->>'id')
+                item->>'id' AS work_id,
+                item,
+                ordinal
+            FROM jsonb_array_elements(CAST(:batch AS jsonb))
+                 WITH ORDINALITY AS records(item, ordinal)
+            ORDER BY item->>'id', ordinal
         ) first_occurrences
         ORDER BY ordinal
         ON CONFLICT (work_id) DO UPDATE
-        SET work = EXCLUDED.work, file_index = EXCLUDED.file_index,
+        SET
+            work = EXCLUDED.work,
+            file_index = EXCLUDED.file_index,
             position = EXCLUDED.position
         WHERE EXCLUDED.file_index < snapshot_works.file_index
-        )sql", soci::use(file_index, "file_index"), soci::use(batch, "batch");
-  }
+    )sql",
+    soci::use(file_index, "file_index"),
+    soci::use(batch, "batch");
+
+    return {};
+}
+
+struct SnapshotBatch {
+    std::int64_t file_index;
+    std::string json;
+};
+
+class SnapshotBatchQueue {
+public:
+    explicit SnapshotBatchQueue(std::size_t capacity)
+        : capacity_{std::max(capacity, std::size_t{1})} {}
+
+    bool Push(SnapshotBatch batch) {
+        std::unique_lock lock{mutex_};
+
+        not_full_.wait(lock, [&] {
+            return cancelled_ || closed_ ||
+                   queue_.size() < capacity_;
+        });
+
+        if (cancelled_ || closed_) {
+            return false;
+        }
+
+        queue_.push_back(std::move(batch));
+        not_empty_.notify_one();
+
+        return true;
+    }
+
+    bool Pop(SnapshotBatch& batch) {
+        std::unique_lock lock{mutex_};
+
+        not_empty_.wait(lock, [&] {
+            return cancelled_ || closed_ || !queue_.empty();
+        });
+
+        if (cancelled_ || queue_.empty()) {
+            return false;
+        }
+
+        batch = std::move(queue_.front());
+        queue_.pop_front();
+
+        not_full_.notify_one();
+
+        return true;
+    }
+
+    void Close() {
+        {
+            std::lock_guard lock{mutex_};
+            closed_ = true;
+        }
+
+        not_empty_.notify_all();
+        not_full_.notify_all();
+    }
+
+    void Cancel() {
+        {
+            std::lock_guard lock{mutex_};
+            cancelled_ = true;
+            queue_.clear();
+        }
+
+        not_empty_.notify_all();
+        not_full_.notify_all();
+    }
+
+    bool IsCancelled() const {
+        std::lock_guard lock{mutex_};
+        return cancelled_;
+    }
+
+private:
+    std::size_t capacity_;
+    std::deque<SnapshotBatch> queue_;
+
+    mutable std::mutex mutex_;
+    std::condition_variable not_empty_;
+    std::condition_variable not_full_;
+
+    bool closed_{false};
+    bool cancelled_{false};
+};
+
+
+Status StageSnapshotFilesFromDisk(
+    soci::session& sql,
+    std::span<const std::filesystem::path> local_files,
+    std::size_t requested_workers,
+    domain::SnapshotImportResult& result
+) {
+    if (local_files.empty()) {
+        return MakeError(
+            Errc::kInvalidArgument,
+            "no local snapshot files provided"
+        );
+    }
+
+    constexpr std::size_t kBatchBytes =
+        std::size_t{4} * 1024 * 1024;
+
+    const auto worker_count = std::min(
+        std::max(requested_workers, std::size_t{1}),
+        local_files.size()
+    );
+
+    // Keep only a limited number of batches in memory.
+    const auto queue_capacity = std::min(worker_count, std::size_t{4}) * 2;
+
+    SnapshotBatchQueue queue{queue_capacity};
+
+    std::atomic<std::size_t> next_file{0};
+    std::atomic<std::size_t> remaining_workers{worker_count};
+    std::atomic<std::size_t> completed_files{0};
+    std::atomic<std::size_t> failed_files{0};
+
+    std::mutex error_mutex;
+    std::optional<Error> first_error;
+
+    const auto record_error = [&](Error error) {
+        {
+            std::lock_guard lock{error_mutex};
+
+            if (!first_error) {
+                first_error = std::move(error);
+            }
+        }
+
+        queue.Cancel();
+    };
+
+    const auto log_interval = std::max(
+        local_files.size() / 10,
+        std::size_t{1}
+    );
+
+    std::vector<std::jthread> workers;
+    workers.reserve(worker_count);
+
+    // PHASE A: parallel reading, decompression and parsing.
+    for (std::size_t worker = 0; worker < worker_count; ++worker) {
+        workers.emplace_back([&] {
+            try {
+                while (!queue.IsCancelled()) {
+                    const auto index = next_file.fetch_add(
+                        1,
+                        std::memory_order_relaxed
+                    );
+
+                    if (index >= local_files.size()) {
+                        break;
+                    }
+
+                    std::string batch{"["};
+
+                    const auto flush = [&]() -> Status {
+                        if (batch.size() == 1) {
+                            return {};
+                        }
+
+                        batch.push_back(']');
+
+                        SnapshotBatch item{
+                            static_cast<std::int64_t>(index),
+                            std::move(batch)
+                        };
+
+                        batch = "[";
+
+                        if (!queue.Push(std::move(item))) {
+                            return MakeError(
+                                Errc::kUnavailable,
+                                "snapshot staging queue was cancelled"
+                            );
+                        }
+
+                        return {};
+                    };
+
+                    auto parsed =
+                        openalex::StreamSnapshotWorksFileFromDisk(
+                            local_files[index],
+                            [&](openalex::ParsedWork&& record) -> Status {
+                                const auto row =
+                                    SerializeSnapshotWork(record);
+
+                                const std::size_t separator =
+                                    batch.size() > 1 ? 1 : 0;
+
+                                if (batch.size() + separator + row.size() >
+                                    kBatchBytes) {
+                                    if (auto status = flush(); !status) {
+                                        return status;
+                                    }
+                                }
+
+                                if (batch.size() > 1) {
+                                    batch.push_back(',');
+                                }
+
+                                batch += row;
+
+                                return {};
+                            }
+                        );
+
+                    if (!parsed) {
+                        failed_files.fetch_add(
+                            1,
+                            std::memory_order_relaxed
+                        );
+
+                        record_error(parsed.error());
+                        break;
+                    }
+
+                    if (auto status = flush(); !status) {
+                        failed_files.fetch_add(
+                            1,
+                            std::memory_order_relaxed
+                        );
+
+                        record_error(status.error());
+                        break;
+                    }
+
+                    const auto completed =
+                        completed_files.fetch_add(
+                            1,
+                            std::memory_order_relaxed
+                        ) + 1;
+
+                    if (completed % log_interval == 0 ||
+                        completed == local_files.size()) {
+                        spdlog::info(
+                            "Snapshot parsing progress: {} of {} files",
+                            completed,
+                            local_files.size()
+                        );
+                    }
+                }
+            } catch (const std::exception& error) {
+                failed_files.fetch_add(
+                    1,
+                    std::memory_order_relaxed
+                );
+
+                record_error(Error{
+                    .code = Errc::kInternal,
+                    .message = error.what()
+                });
+            } catch (...) {
+                failed_files.fetch_add(
+                    1,
+                    std::memory_order_relaxed
+                );
+
+                record_error(Error{
+                    .code = Errc::kInternal,
+                    .message = "unknown exception in snapshot worker"
+                });
+            }
+
+            // The last worker closes the queue.
+            if (remaining_workers.fetch_sub(
+                    1,
+                    std::memory_order_acq_rel) == 1) {
+                queue.Close();
+            }
+        });
+    }
+
+    // PHASE B: one thread writes all batches to PostgreSQL.
+    SnapshotBatch batch;
+
+    while (queue.Pop(batch)) {
+        try {
+            auto inserted = StageSnapshotBatch(
+                sql,
+                batch.json,
+                batch.file_index
+            );
+
+            if (!inserted) {
+                record_error(inserted.error());
+                break;
+            }
+        } catch (const std::exception& error) {
+            record_error(Error{
+                .code = Errc::kDatabase,
+                .message = error.what()
+            });
+
+            break;
+        }
+    }
+
+    // Join all parsing workers.
+    workers.clear();
+
+    if (first_error) {
+        result.skipped_files = std::max(
+            failed_files.load(std::memory_order_relaxed),
+            std::size_t{1}
+        );
+
+        return std::unexpected(std::move(*first_error));
+    }
+
+    result.successful_files = local_files.size();
+    result.skipped_files = 0;
+
+    spdlog::info(
+        "Snapshot staging completed: {} files",
+        result.successful_files
+    );
+
+    return {};
 }
 
 struct DownloadProgress {
@@ -433,82 +694,82 @@ struct DownloadProgress {
   }
 };
 
-Status DownloadAndStage(soci::session& sql, const openalex::SnapshotSelection& selection,
-                        std::size_t workers, domain::SnapshotImportResult& result) {
-  const auto& files = selection.files;
-  const auto width = std::min(files.size(), std::max(workers, std::size_t{1}));
-  DownloadProgress progress{files.size()};
-  std::jthread reporter{[&](std::stop_token stop) {
-    progress.Report(stop, selection.selected_bytes);
-  }};
+// Status DownloadAndStage(soci::session& sql, const openalex::SnapshotSelection& selection,
+//                         std::size_t workers, domain::SnapshotImportResult& result) {
+//   const auto& files = selection.files;
+//   const auto width = std::min(files.size(), std::max(workers, std::size_t{1}));
+//   DownloadProgress progress{files.size()};
+//   std::jthread reporter{[&](std::stop_token stop) {
+//     progress.Report(stop, selection.selected_bytes);
+//   }};
 
-  struct Slot {
-    std::size_t index{};
-    std::future<Result<SnapshotBuffer>> download;
-  };
-  std::vector<Slot> slots(width);
-  std::size_t next{};
-  const auto start = [&](Slot& slot) {
-    const auto index = next++;
-    slot.index = index;
-    slot.download = std::async(std::launch::async, [&, index] {
-      ++progress.active;
-      auto loaded = DownloadSnapshotFile(files[index].url, progress.received[index]);
-      if (loaded) {
-        ++progress.downloaded;
-      } else {
-        progress.received[index] = 0;
-        ++progress.skipped;
-      }
-      --progress.active;
-      return loaded;
-    });
-  };
-  for (auto& slot : slots) {
-    start(slot);
-  }
+//   struct Slot {
+//     std::size_t index{};
+//     std::future<Result<SnapshotBuffer>> download;
+//   };
+//   std::vector<Slot> slots(width);
+//   std::size_t next{};
+//   const auto start = [&](Slot& slot) {
+//     const auto index = next++;
+//     slot.index = index;
+//     slot.download = std::async(std::launch::async, [&, index] {
+//       ++progress.active;
+//       auto loaded = DownloadSnapshotFile(files[index].url, progress.received[index]);
+//       if (loaded) {
+//         ++progress.downloaded;
+//       } else {
+//         progress.received[index] = 0;
+//         ++progress.skipped;
+//       }
+//       --progress.active;
+//       return loaded;
+//     });
+//   };
+//   for (auto& slot : slots) {
+//     start(slot);
+//   }
 
-  for (std::size_t completed = 0; completed < files.size();) {
-    auto ready = std::ranges::find_if(slots, [](const Slot& slot) {
-      return slot.download.valid() &&
-             slot.download.wait_for(std::chrono::seconds{0}) == std::future_status::ready;
-    });
-    if (ready == slots.end()) {
-      std::this_thread::sleep_for(std::chrono::milliseconds{50});
-      continue;
-    }
-    const auto index = ready->index;
-    auto loaded = ready->download.get();
-    if (!loaded && loaded.error().code != Errc::kNetwork &&
-        loaded.error().code != Errc::kParse) {
-      return std::unexpected(loaded.error());
-    }
-    // Start the next transfer before writing this file. Only this thread uses SQL.
-    if (next < files.size()) {
-      start(*ready);
-    }
-    if (loaded) {
-      auto staged = StageSnapshotFile(sql, loaded->get(), static_cast<std::int64_t>(index));
-      if (!staged) {
-        return staged;
-      }
-      ++result.successful_files;
-      ++progress.staged;
-    } else {
-      ++result.skipped_files;
-      spdlog::warn("Snapshot file skipped after 3 attempts: {} ({})",
-                   files[index].url, loaded.error().message);
-    }
-    ++completed;
-    spdlog::info("{}", nlohmann::json({
-        {"event", "snapshot_download_progress"}, {"file_index", index},
-        {"completed_files", completed}, {"selected_files", files.size()},
-        {"successful_files", result.successful_files},
-        {"skipped_files", result.skipped_files},
-    }).dump());
-  }
-  return {};
-}
+//   for (std::size_t completed = 0; completed < files.size();) {
+//     auto ready = std::ranges::find_if(slots, [](const Slot& slot) {
+//       return slot.download.valid() &&
+//              slot.download.wait_for(std::chrono::seconds{0}) == std::future_status::ready;
+//     });
+//     if (ready == slots.end()) {
+//       std::this_thread::sleep_for(std::chrono::milliseconds{50});
+//       continue;
+//     }
+//     const auto index = ready->index;
+//     auto loaded = ready->download.get();
+//     if (!loaded && loaded.error().code != Errc::kNetwork &&
+//         loaded.error().code != Errc::kParse) {
+//       return std::unexpected(loaded.error());
+//     }
+//     // Start the next transfer before writing this file. Only this thread uses SQL.
+//     if (next < files.size()) {
+//       start(*ready);
+//     }
+//     if (loaded) {
+//       auto staged = StageSnapshotFile(sql, loaded->get(), static_cast<std::int64_t>(index));
+//       if (!staged) {
+//         return staged;
+//       }
+//       ++result.successful_files;
+//       ++progress.staged;
+//     } else {
+//       ++result.skipped_files;
+//       spdlog::warn("Snapshot file skipped after 3 attempts: {} ({})",
+//                    files[index].url, loaded.error().message);
+//     }
+//     ++completed;
+//     spdlog::info("{}", nlohmann::json({
+//         {"event", "snapshot_download_progress"}, {"file_index", index},
+//         {"completed_files", completed}, {"selected_files", files.size()},
+//         {"successful_files", result.successful_files},
+//         {"skipped_files", result.skipped_files},
+//     }).dump());
+//   }
+//   return {};
+// }
 
 void SaveSnapshotState(soci::session& sql, std::string_view release_date,
                        double download_percent) {
@@ -714,10 +975,14 @@ Status IngestRepository::PublishSnapshot(
     return MakeError(Errc::kDatabase, "publish snapshot: {}", error.what());
   }
 }
-
-Result<domain::SnapshotImportResult> IngestRepository::ReplaceGraphFromSnapshot(
-    const openalex::SnapshotSelection& selection, double download_percent,
-    const graph::GraphChiOptions& options, std::size_t workers) {
+Result<domain::SnapshotImportResult>
+IngestRepository::ReplaceGraphFromSnapshot(
+  const openalex::SnapshotSelection& selection,
+  std::span<const std::filesystem::path> local_files,
+  double download_percent,
+  const graph::GraphChiOptions& options,
+  std::size_t workers)
+  {
   auto session = database_.Acquire();
   if (!session) {
     return std::unexpected(session.error());
@@ -736,9 +1001,21 @@ Result<domain::SnapshotImportResult> IngestRepository::ReplaceGraphFromSnapshot(
         )sql";
 
     domain::SnapshotImportResult result{};
-    if (auto loaded = DownloadAndStage(sql, selection, workers, result); !loaded) {
-      return std::unexpected(loaded.error());
+    if (local_files.size() != selection.files.size()) {
+        return MakeError(
+            Errc::kInvalidArgument,
+            "local snapshot file count does not match selection"
+        );
     }
+
+    if (auto loaded = StageSnapshotFilesFromDisk(
+          sql,
+          local_files,
+          workers,
+          result
+      ); !loaded) {
+        return std::unexpected(loaded.error());
+      }
     spdlog::info("{}", nlohmann::json({
         {"event", "snapshot_download_finished"},
         {"successful_files", result.successful_files},

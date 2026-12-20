@@ -74,7 +74,7 @@ struct FakeIngestRepository {
   }
 
   Result<schools::domain::SnapshotImportResult> ReplaceGraphFromSnapshot(
-      const schools::openalex::SnapshotSelection& selection,
+      const schools::openalex::SnapshotSelection& selection, std::span<const std::filesystem::path> local_files,
       double input_percent, const schools::graph::GraphChiOptions& options,
       std::size_t worker_count) {
     workers = worker_count;

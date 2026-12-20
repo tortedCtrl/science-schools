@@ -9,6 +9,7 @@ target_sources(
     common/config.cpp
     common/rate_limiter.cpp
     common/url.cpp
+    graph_engine/clustering_benchmark.cpp
     graph_engine/leiden_wrapper.cpp
     openalex/client.cpp
     openalex/parser.cpp

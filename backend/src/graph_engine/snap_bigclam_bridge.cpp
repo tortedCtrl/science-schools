@@ -35,7 +35,7 @@ SnapRunResult RunSnapBigClam(const std::vector<SnapEdge>& edges,
     TAGMFast model(graph, 10, 10);
     model.NeighborComInit(communities);
     constexpr double kAlpha = 0.05;
-    constexpr double kBeta = 0.3;
+    constexpr double kBeta = 0.1;
     if (threads == 1 || graph->GetEdges() < 1000) {
       model.MLEGradAscent(threshold, 1000 * graph->GetNodes(), "", kAlpha,
                           kBeta);

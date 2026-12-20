@@ -22,6 +22,6 @@ struct SnapRunResult {
 };
 
 SnapRunResult RunSnapBigClam(const std::vector<SnapEdge>& edges,
-                            int communities, int threads);
+                            int communities, int threads, double threshold);
 
 }  // namespace schools::graph::detail

@@ -13,8 +13,10 @@ namespace schools::graph {
 // unweighted; one author can belong to multiple communities.
 class BigClamWrapper {
  public:
+  static constexpr double kDefaultThreshold{0.0001};
   static Result<std::vector<domain::Membership>> Run(
-      std::span<const domain::Edge> edges, int communities, int threads);
+      std::span<const domain::Edge> edges, int communities, int threads,
+      double threshold = kDefaultThreshold);
 };
 
 }  // namespace schools::graph

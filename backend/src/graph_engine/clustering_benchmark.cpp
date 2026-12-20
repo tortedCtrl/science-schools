@@ -30,8 +30,8 @@ struct Sample {
   std::vector<domain::Edge> edges;
 };
 
-// Each vertex chooses 12 distinct neighbours. Collapse reciprocal choices.
-Sample Generate(int n, int k, int outside, int overlap, int seed) {
+// Each vertex chooses distinct neighbours. Collapse reciprocal choices.
+Sample Generate(int n, int k, int outside, int overlap, int seed, int neighbors) {
   std::mt19937 rng(seed);
   Groups labels(n), members(k);
   std::vector<int> order(n);
@@ -53,10 +53,10 @@ Sample Generate(int n, int k, int outside, int overlap, int seed) {
     return pool[std::uniform_int_distribution<size_t>(0, pool.size() - 1)(rng)];
   };
   std::vector<std::pair<int, int>> pairs;
-  pairs.reserve(12 * n);
+  pairs.reserve(static_cast<std::size_t>(neighbors) * n);
   for (int u = 0; u < n; ++u) {
     std::vector<int> chosen;
-    for (int j = 0; j < 12; ++j) {
+    for (int j = 0; j < neighbors; ++j) {
       int v = u;
       for (int tries = 0;; ++tries) {
         if (tries == 10000)
@@ -136,6 +136,8 @@ int ClusteringBenchmark::Run(std::span<char* const> args) try {
   int n = 200000, k = 200, outside = 2, overlap = 20, seed = 42, threads = 4;
   int count = 0;
   bool explicit_count = false;
+  int neighbors{12};
+  double threshold{BigClamWrapper::kDefaultThreshold};
   double gamma = 1.25;
   std::string csv;
   while (!args.empty()) {
@@ -155,6 +157,10 @@ int ClusteringBenchmark::Run(std::span<char* const> args) try {
       seed = Parse<int>(value);
     else if (flag == "--threads")
       threads = Parse<int>(value);
+    else if (flag == "--neighbors")
+      neighbors = Parse<int>(value);
+    else if (flag == "--threshold")
+      threshold = Parse<double>(value);
     else if (flag == "--gamma")
       gamma = Parse<double>(value);
     else if (flag == "--k") {
@@ -168,20 +174,38 @@ int ClusteringBenchmark::Run(std::span<char* const> args) try {
   }
   if (!explicit_count) count = k;
   if (n < 100 || n > 1000000 || k < 4 || n / k < 30 || outside < 0 ||
-      outside > 12 || overlap < 0 || overlap > 100 || count < 1 || count > n ||
+      overlap < 0 || overlap > 100 || count < 1 || count > n ||
       threads < 1 || threads > 128 || !std::isfinite(gamma) || gamma <= 0)
     throw std::runtime_error("Invalid parameters");
+  if (!std::isfinite(threshold) || threshold <= 0) {
+    std::cerr << "--threshold must be positive and finite\n";
+    return 1;
+  }
+  if (neighbors < 1 || neighbors >= n || outside > neighbors ||
+      (overlap < 100 && neighbors - outside >= n / k + (n % k != 0))) {
+    std::cerr << "Check --neighbors, --external and group size. "
+                 "Each vertex must have enough distinct neighbors.\n";
+    return 1;
+  }
   omp_set_num_threads(threads);
   std::ofstream out;
   if (!csv.empty()) {
+    constexpr std::string_view header{
+        "n,edges,groups,external,overlap_pct,seed,gamma,K,threads,"
+        "algorithm,found,community_f1_pct,coverage_pct,overlap_f1_pct,"
+        "seconds,neighbors,threshold"};
+    std::ifstream existing{csv};
+    std::string first_line;
+    if (std::getline(existing, first_line) && first_line != header) {
+      std::cerr << "Incompatible CSV header. Choose a new --csv file.\n";
+      return 1;
+    }
+    existing.close();
     out.open(csv, std::ios::app);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    if (out.tellp() == 0)
-      out << "n,edges,groups,external_of_12,overlap_pct,seed,gamma,K,threads,"
-             "algorithm,found,community_f1_pct,coverage_pct,overlap_f1_pct,"
-             "seconds\n";
+    if (out.tellp() == 0) out << header << '\n';
   }
-  const auto s = Generate(n, k, outside, overlap, seed);
+  const auto s = Generate(n, k, outside, overlap, seed, neighbors);
   auto report = [&](const char* name, const Groups& pred,
                     Clock::duration elapsed) {
     auto m = Evaluate(s.truth, pred);
@@ -200,11 +224,12 @@ int ClusteringBenchmark::Run(std::span<char* const> args) try {
         << threads << ',' << name << ',' << m.found << ',' << m.f1 << ','
         << m.coverage << ',';
     if (m.overlap_f1 >= 0) out << m.overlap_f1;
-    out << ',' << seconds << std::endl;
+    out << ',' << seconds << ',' << neighbors << ',' << threshold << std::endl;
   };
   std::cerr << "Vertices " << n << " | edges " << s.edges.size() << " | groups "
             << k << " | overlap " << overlap << "% | gamma " << gamma << " | K "
-            << count << '\n';
+            << count << " | neighbors " << neighbors << " | external " << outside
+            << " | threshold " << threshold << '\n';
   {
     std::vector<CoauthorshipEdge> edges;
     edges.reserve(s.edges.size());
@@ -220,7 +245,7 @@ int ClusteringBenchmark::Run(std::span<char* const> args) try {
     report("Leiden", pred, elapsed);
   }
   auto start = Clock::now();
-  auto result = BigClamWrapper::Run(s.edges, count, threads);
+  auto result = BigClamWrapper::Run(s.edges, count, threads, threshold);
   auto elapsed = Clock::now() - start;
   if (!result) throw std::runtime_error(result.error().message);
   Groups pred(n);

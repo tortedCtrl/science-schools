@@ -12,7 +12,7 @@
 namespace schools::graph::detail {
 
 SnapRunResult RunSnapBigClam(const std::vector<SnapEdge>& edges,
-                            int communities, int threads) {
+                            int communities, int threads, double threshold) {
   SnapRunResult result;
   try {
     const PUNGraph graph = TUNGraph::New();
@@ -34,15 +34,14 @@ SnapRunResult RunSnapBigClam(const std::vector<SnapEdge>& edges,
 
     TAGMFast model(graph, 10, 10);
     model.NeighborComInit(communities);
-    constexpr double kThreshold = 0.0001;
     constexpr double kAlpha = 0.05;
     constexpr double kBeta = 0.3;
     if (threads == 1 || graph->GetEdges() < 1000) {
-      model.MLEGradAscent(kThreshold, 1000 * graph->GetNodes(), "", kAlpha,
+      model.MLEGradAscent(threshold, 1000 * graph->GetNodes(), "", kAlpha,
                           kBeta);
     } else {
       // Use the same argument order as examples/bigclam/bigclam.cpp.
-      model.MLEGradAscentParallel(kThreshold, 1000, threads, "", kAlpha,
+      model.MLEGradAscentParallel(threshold, 1000, threads, "", kAlpha,
                                   kBeta);
     }
 

@@ -2,6 +2,7 @@
 #include "graph_engine/snap_bigclam_bridge.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <limits>
@@ -14,10 +15,13 @@
 namespace schools::graph {
 
 Result<std::vector<domain::Membership>> BigClamWrapper::Run(
-    std::span<const domain::Edge> edges, int communities, int threads) {
+    std::span<const domain::Edge> edges, int communities, int threads, double threshold) {
   if (communities <= 0 || threads <= 0) {
     return MakeError(Errc::kInvalidArgument,
                      "communities and threads must be positive");
+  }
+  if (!std::isfinite(threshold) || threshold <= 0) {
+    return MakeError(Errc::kInvalidArgument, "threshold must be positive and finite");
   }
   if (edges.empty()) {
     return MakeError(Errc::kInvalidArgument,
@@ -56,7 +60,7 @@ Result<std::vector<domain::Membership>> BigClamWrapper::Run(
 
     // Run SNAP through the C++17 adapter.
     auto result = detail::RunSnapBigClam(
-        input, communities, threads
+        input, communities, threads, threshold
     );
 
     if (!result.error.empty()) {

@@ -497,10 +497,7 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
         directory_error.message());
   }
 
-  // ------------------------------------------------------------
-  // PHASE 1: download all selected archives to disk.
-  // No JSON parsing happens in this phase.
-  // ------------------------------------------------------------
+  //downloade a\to disk
 
   std::atomic<std::size_t> next_file{0};
   std::atomic<std::size_t> completed_files{0};
@@ -695,9 +692,7 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
         failed_files.load());
   }
 
-  // ------------------------------------------------------------
-  // PHASE 2: parse downloaded local archives.
-  // ------------------------------------------------------------
+  //parse downloaded local archives.
 
   next_file.store(0, std::memory_order_relaxed);
   completed_files.store(0, std::memory_order_relaxed);
@@ -736,7 +731,6 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
               [&](openalex::ParsedWork&& record) -> Status {
                 auto& author_ids = record.work.author_ids;
 
-                // Оставляем в работе только российских авторов.
                 author_ids.erase(
                     std::remove_if(
                         author_ids.begin(),
@@ -746,12 +740,10 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
                         }),
                     author_ids.end());
 
-                // Если российских авторов нет — пропускаем работу.
                 if (author_ids.empty()) {
                   return {};
                 }
 
-                // Оставляем в записи только российских авторов.
                 record.authors.erase(
                     std::remove_if(
                         record.authors.begin(),
@@ -885,8 +877,7 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
                                : *algorithms.bigclam_error);
   }
   {
-    const schools::ScopedTimer publish_timer{"SnapshotPublish",
-                                             config_.show_timer_logs};
+    const schools::ScopedTimer publish_timer{"SnapshotPublish", config_.show_timer_logs};
     auto published = repository_.PublishSnapshot(
         selection.release_date, config_.snapshot_download_percent, authors,
         prepared->EdgesToStore(config_.algorithms), prepared->articles,
@@ -899,11 +890,7 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     }
   }
   result.communities = CommunityCount(algorithms, config_.algorithms);
-  log_summary(skipped_files == 0 && selection.files.size() ==
-                                      selection.manifest_files
-                  ? "success"
-                  : "partial",
-              "");
+  log_summary(skipped_files == 0 && selection.files.size() == selection.manifest_files? "success" : "partial","");
   return result;
 }
 
@@ -913,6 +900,7 @@ Result<domain::IngestResult> IngestService::RunFromDatabase() {
 
 Result<domain::IngestResult> IngestService::RunFromDatabase(Algorithms selected) {
   spdlog::info("Download skipped: reusing existing PostgreSQL data");
+  //здесь осталась старая логика
   if (selected.GraphChiOnly()) {
     return repository_.ClusterGraphChi(GraphChiOptionsFrom(config_));
   }

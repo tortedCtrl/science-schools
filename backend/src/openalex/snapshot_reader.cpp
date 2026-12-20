@@ -254,28 +254,28 @@ Status DownloadSnapshotFileToDisk(
     std::error_code ec;
 
     if (std::filesystem::exists(destination, ec)) {
-    if (ec) {
-        return MakeError(
-            Errc::kInternal,
-            "Cannot check destination: {}",
-            ec.message());
+      if (ec) {
+          return MakeError(
+              Errc::kInternal,
+              "Cannot check destination: {}",
+              ec.message());
+      }
+
+      const auto file_size =
+          std::filesystem::file_size(destination, ec);
+
+      if (!ec && file_size > 0) {
+          spdlog::info(
+              "Reusing existing snapshot file: {}",
+              destination.string());
+          return {};
+      }
+
+      return MakeError(
+          Errc::kInternal,
+          "Existing snapshot file is empty or inaccessible: {}",
+          destination.string());
     }
-
-    const auto file_size =
-        std::filesystem::file_size(destination, ec);
-
-    if (!ec && file_size > 0) {
-        spdlog::info(
-            "Reusing existing snapshot file: {}",
-            destination.string());
-        return {};
-    }
-
-    return MakeError(
-        Errc::kInternal,
-        "Existing snapshot file is empty or inaccessible: {}",
-        destination.string());
-}
 
     if (ec) {
         return MakeError(
@@ -517,9 +517,7 @@ Status StreamSnapshotRussianAuthorIdsFromDisk(
   return stream.FinishLocal();
 }
 
-Status StreamSnapshotWorksFile(std::string_view url,
-                               const SnapshotWorkSink& sink,
-                               std::atomic<std::uint64_t>* received) {
+Status StreamSnapshotWorksFile(std::string_view url, const SnapshotWorkSink& sink, std::atomic<std::uint64_t>* received) {
   const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl{
       curl_easy_init(), curl_easy_cleanup};
   if (!curl) {

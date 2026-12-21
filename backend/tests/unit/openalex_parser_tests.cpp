@@ -6,9 +6,13 @@
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
 
 #include "common/error.hpp"
 #include "openalex/parser.hpp"
+#include "openalex/snapshot_manifest.hpp"
 
 namespace {
 
@@ -347,6 +351,62 @@ TEST_CASE("publications by the same authors retain their own topic scores") {
   }
   CHECK(ids == std::set<std::string>{"https://openalex.org/W1",
                                      "https://openalex.org/W2"});
+}
+
+TEST_CASE("snapshot archive resolver reads local gzip files without a manifest") {
+  const auto root =
+      std::filesystem::temp_directory_path() /
+      ("science-schools-archive-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  const auto date_dir = root / "2026-10-14";
+  std::filesystem::create_directories(date_dir);
+
+  for (const auto& name : {"2.gz", "10.gz", "1.gz"}) {
+    std::ofstream file{date_dir / name, std::ios::binary};
+    file << "x";
+  }
+
+  const auto result =
+      schools::openalex::ResolveSnapshotArchiveFiles(
+          root, "2026-10-14", 50.0);
+
+  REQUIRE(result.has_value());
+  CHECK(result->release_date == "2026-10-14");
+  CHECK(result->manifest_files == 3);
+  REQUIRE(result->files.size() == 2);
+  CHECK(result->files.at(0).url == (date_dir / "1.gz").string());
+  CHECK(result->files.at(1).url == (date_dir / "2.gz").string());
+
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("snapshot archive resolver preserves part partition file names") {
+  const auto root =
+      std::filesystem::temp_directory_path() /
+      ("science-schools-partitions-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  const auto date_dir = root / "updated_date=2026-10-14";
+  std::filesystem::create_directories(date_dir);
+
+  for (const auto& name : {"part_0092.gz", "part_0000.gz"}) {
+    std::ofstream file{date_dir / name, std::ios::binary};
+    file << "x";
+  }
+
+  const auto result =
+      schools::openalex::ResolveSnapshotArchiveFiles(
+          root, "updated_date=2026-10-14", 100.0);
+
+  REQUIRE(result.has_value());
+  REQUIRE(result->files.size() == 2);
+  CHECK(result->files.at(0).url ==
+        (date_dir / "part_0000.gz").string());
+  CHECK(result->files.at(1).url ==
+        (date_dir / "part_0092.gz").string());
+
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
 }
 
 }  // namespace

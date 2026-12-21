@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <filesystem>
 
 namespace schools::openalex {
 namespace {
@@ -128,6 +130,141 @@ Result<SnapshotSelection> FetchSnapshotWorksFiles(double download_percent) {
                      static_cast<int>(status), http_status);
   }
   return SelectSnapshotWorksFiles(body, download_percent);
+}
+
+Result<SnapshotSelection> ResolveSnapshotArchiveFiles(
+    const std::filesystem::path& archive_dir,
+    std::string_view release_date,
+    double download_percent) {
+  if (!std::isfinite(download_percent) || download_percent <= 0.0 ||
+      download_percent > 100.0) {
+    return MakeError(Errc::kInvalidArgument,
+                     "snapshot.download_percent must be in (0, 100]");
+  }
+
+  std::error_code ec;
+  if (!std::filesystem::is_directory(archive_dir, ec) || ec) {
+    return MakeError(Errc::kUnavailable,
+                     "snapshot archive directory is unavailable: {}",
+                     archive_dir.string());
+  }
+
+  std::filesystem::path files_dir = archive_dir;
+  std::string resolved_release_date{release_date};
+
+  if (!resolved_release_date.empty()) {
+    files_dir /= resolved_release_date;
+  } else {
+    std::vector<std::filesystem::path> date_dirs;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(archive_dir, ec)) {
+      if (ec) {
+        break;
+      }
+      if (entry.is_directory(ec) && !ec) {
+        date_dirs.push_back(entry.path());
+      }
+    }
+    if (ec) {
+      return MakeError(Errc::kUnavailable,
+                       "cannot scan snapshot archive directory: {}",
+                       ec.message());
+    }
+    std::ranges::sort(date_dirs, [](const auto& left, const auto& right) {
+      return left.filename().string() < right.filename().string();
+    });
+    for (auto iterator = date_dirs.rbegin(); iterator != date_dirs.rend();
+         ++iterator) {
+      std::error_code scan_ec;
+      bool has_gzip = false;
+      for (const auto& entry :
+           std::filesystem::directory_iterator(*iterator, scan_ec)) {
+        if (scan_ec) {
+          break;
+        }
+        if (entry.is_regular_file(scan_ec) && !scan_ec &&
+            entry.path().extension() == ".gz") {
+          has_gzip = true;
+          break;
+        }
+      }
+      if (!scan_ec && has_gzip) {
+        files_dir = *iterator;
+        resolved_release_date = iterator->filename().string();
+        break;
+      }
+    }
+  }
+
+  if (!std::filesystem::is_directory(files_dir, ec) || ec) {
+    return MakeError(Errc::kUnavailable,
+                     "snapshot archive files directory is unavailable: {}",
+                     files_dir.string());
+  }
+
+  std::vector<std::filesystem::path> paths;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(files_dir, ec)) {
+    if (ec) {
+      break;
+    }
+    if (entry.is_regular_file(ec) && !ec &&
+        entry.path().extension() == ".gz") {
+      paths.push_back(entry.path());
+    }
+  }
+  if (ec) {
+    return MakeError(Errc::kUnavailable,
+                     "cannot scan snapshot archive: {}", ec.message());
+  }
+  if (paths.empty()) {
+    return MakeError(Errc::kUnavailable,
+                     "snapshot archive contains no .gz files: {}",
+                     files_dir.string());
+  }
+
+  std::ranges::sort(paths, [](const auto& left, const auto& right) {
+    std::uint64_t left_index{};
+    std::uint64_t right_index{};
+    const auto left_name = left.stem().string();
+    const auto right_name = right.stem().string();
+    const auto left_parsed = std::from_chars(
+        left_name.data(), left_name.data() + left_name.size(), left_index);
+    const auto right_parsed = std::from_chars(
+        right_name.data(), right_name.data() + right_name.size(), right_index);
+    if (left_parsed.ec == std::errc{} && left_parsed.ptr == left_name.data() + left_name.size() &&
+        right_parsed.ec == std::errc{} && right_parsed.ptr == right_name.data() + right_name.size()) {
+      return left_index < right_index;
+    }
+    return left.filename().string() < right.filename().string();
+  });
+
+  SnapshotSelection selection;
+  selection.release_date =
+      resolved_release_date.empty() ? "local" : resolved_release_date;
+  selection.manifest_files = paths.size();
+  selection.files.reserve(paths.size());
+  for (const auto& path : paths) {
+    ec.clear();
+    const auto bytes = std::filesystem::file_size(path, ec);
+    if (ec) {
+      return MakeError(Errc::kUnavailable,
+                       "cannot read snapshot archive file size: {}",
+                       path.string());
+    }
+    selection.files.push_back(
+        {.url = path.string(), .content_length = bytes});
+    selection.manifest_bytes += bytes;
+  }
+
+  const auto count = static_cast<std::size_t>(std::ceil(
+      static_cast<double>(selection.files.size()) * download_percent / 100.0));
+  selection.files.resize(std::clamp(count, std::size_t{1},
+                                    selection.files.size()));
+  for (const auto& file : selection.files) {
+    selection.selected_bytes += file.content_length;
+  }
+  return selection;
 }
 
 }  // namespace schools::openalex

@@ -215,7 +215,8 @@ struct PreparedGraph {
 Result<std::vector<std::filesystem::path>> EnsureSnapshotFiles(
     const openalex::SnapshotSelection& selection,
     const std::filesystem::path& storage_root,
-    std::size_t requested_workers) {
+    std::size_t requested_workers,
+    SnapshotFileMode file_mode) {
 
     if (selection.files.empty()) {
         return MakeError(
@@ -223,18 +224,18 @@ Result<std::vector<std::filesystem::path>> EnsureSnapshotFiles(
             "snapshot selection contains no files");
     }
 
-    const auto snapshot_dir =
-        storage_root / selection.release_date;
-
     std::error_code ec;
 
-    std::filesystem::create_directories(snapshot_dir, ec);
-
-    if (ec) {
-        return MakeError(
-            Errc::kInternal,
-            "Cannot create snapshot directory: {}",
-            ec.message());
+    std::filesystem::path snapshot_dir;
+    if (file_mode == SnapshotFileMode::kDownload) {
+        snapshot_dir = storage_root / selection.release_date;
+        std::filesystem::create_directories(snapshot_dir, ec);
+        if (ec) {
+            return MakeError(
+                Errc::kInternal,
+                "Cannot create snapshot directory: {}",
+                ec.message());
+        }
     }
 
     const auto worker_count = std::min(
@@ -284,14 +285,31 @@ Result<std::vector<std::filesystem::path>> EnsureSnapshotFiles(
 
                     const auto& source = selection.files[index];
 
-                    const auto destination =
-                        snapshot_dir /
-                        (std::to_string(index) + ".gz");
-
                     bool ready = false;
                     std::string failure_reason;
+                    std::filesystem::path destination;
 
                     try {
+                        if (file_mode == SnapshotFileMode::kArchive) {
+                            const auto archive_path =
+                                std::filesystem::path(source.url);
+                            std::error_code archive_ec;
+                            if (std::filesystem::is_regular_file(
+                                    archive_path, archive_ec) &&
+                                !archive_ec &&
+                                std::filesystem::file_size(
+                                    archive_path, archive_ec) > 0 &&
+                                !archive_ec) {
+                                local_files[index] = archive_path;
+                                ready = true;
+                            } else {
+                                failure_reason =
+                                    "snapshot archive file is missing or empty";
+                            }
+                        } else {
+                        destination =
+                            snapshot_dir /
+                            (std::to_string(index) + ".gz");
                         Status status = MakeError(
                             Errc::kNetwork,
                             "Snapshot download was not attempted");
@@ -322,12 +340,15 @@ Result<std::vector<std::filesystem::path>> EnsureSnapshotFiles(
                             std::filesystem::remove(
                                 temporary, ignored);
                         }
+                        }
                     } catch (const std::exception& error) {
                         failure_reason = error.what();
                     }
 
                     if (ready) {
-                        local_files[index] = destination;
+                        if (file_mode == SnapshotFileMode::kDownload) {
+                            local_files[index] = destination;
+                        }
 
                         ready_files.fetch_add(
                             1, std::memory_order_relaxed);
@@ -673,7 +694,8 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
   auto local_files_result = EnsureSnapshotFiles(
       selection,
       std::filesystem::path{config_.snapshot_storage_dir},
-      worker_count
+      worker_count,
+      config_.snapshot_file_mode
   );
 
   if (!local_files_result) {

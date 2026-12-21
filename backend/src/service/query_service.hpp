@@ -14,6 +14,7 @@
 namespace schools::service {
 
 inline constexpr std::size_t kMaxGraphAuthors = 100'000;
+inline constexpr std::size_t kMaxGraphEdges = 100'000;
 
 // Read-only use cases used by the HTTP layer. Keeping JSON serialization here
 // means the repositories never depend on the API representation.
@@ -26,7 +27,8 @@ class QueryService {
 
   Result<std::string> ListAuthorsJson();
   Result<std::string> GetAuthorCardJson(std::int32_t author_id);
-  Result<std::string> ListEdgesJson();
+  Result<std::string> ListEdgesJson(
+      std::size_t max_edges = kMaxGraphEdges);
   Result<std::string> GetGraphJson(std::string_view algorithm = "leiden",
                                    std::size_t max_authors = kMaxGraphAuthors);
   Result<std::string> ListCommunitiesJson(std::string_view algorithm);

@@ -152,10 +152,37 @@ Result<Config> Config::Load() {
       
       config.filter_russian_authors = snapshot.value("filter_russian_authors", true);
 
+      config.snapshot_archive_dir =
+          snapshot.value("archive_dir", config.snapshot_storage_dir);
+      config.snapshot_release_date =
+          snapshot.value("release_date", "");
+
+      std::string file_mode = snapshot.value("mode", "download");
+      if (snapshot.contains("file_source")) {
+        file_mode = snapshot.value("file_source", file_mode);
+      }
+      if (snapshot.contains("source")) {
+        file_mode = snapshot.value("source", file_mode);
+      }
+      if (file_mode == "download") {
+        config.snapshot_file_mode = SnapshotFileMode::kDownload;
+      } else if (file_mode == "archive" || file_mode == "disk" ||
+                 file_mode == "local") {
+        config.snapshot_file_mode = SnapshotFileMode::kArchive;
+      } else {
+        throw std::invalid_argument(
+            "snapshot.mode must be download or archive");
+      }
+
       if (config.snapshot_storage_dir.empty() ||
           !std::filesystem::path(config.snapshot_storage_dir).is_absolute()) {
         throw std::invalid_argument(
             "snapshot.storage_dir must be a non-empty absolute path");
+      }
+      if (config.snapshot_archive_dir.empty() ||
+          !std::filesystem::path(config.snapshot_archive_dir).is_absolute()) {
+        throw std::invalid_argument(
+            "snapshot.archive_dir must be a non-empty absolute path");
       }
 
       if (!std::isfinite(config.snapshot_download_percent) ||

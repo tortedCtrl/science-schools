@@ -54,6 +54,48 @@ VCPKG_ROOT=/home/ВАШ_ПОЛЬЗОВАТЕЛЬ_WSL/vcpkg
 - `database` — пересчёт сообществ по уже сохранённому графу без обращения к OpenAlex;
 - `snapshot` — бесплатный публичный снапшот `works` из S3, без API-ключа.
 
+В snapshot-режиме можно выбрать способ получения `.gz`-файлов:
+
+- `"mode": "download"` — получать manifest и скачивать отсутствующие файлы заново;
+- `"mode": "archive"` — не обращаться к сети и читать уже сохранённые файлы.
+
+Для archive-режима поддерживается рекурсивный layout OpenAlex:
+
+```text
+archive_dir/
+└── updated_date=YYYY-MM-DD/
+    └── part_XXXX.gz
+```
+
+Если `release_date` не указан, backend читает все каталоги `updated_date=*`
+и все partition-файлы внутри них. Файлы сортируются по дате обновления и номеру
+partition, поэтому более новая версия работы заменяет более раннюю.
+
+```json
+"snapshot": {
+  "mode": "archive",
+  "archive_dir": "/var/lib/science-schools/snapshot",
+  "download_percent": 100
+}
+```
+
+При Docker Compose локальный каталог задаётся переменной `OPENALEX_SNAPSHOT_DIR`
+в корневом `.env`. Он монтируется только для чтения в контейнер backend:
+
+```bash
+OPENALEX_SNAPSHOT_DIR=/mnt/openalex/snapshot
+```
+
+Запуск Compose использует это значение автоматически:
+
+```bash
+docker compose up --build
+```
+
+Внутри контейнера этот каталог доступен как
+`/var/lib/science-schools/snapshot`, поэтому в `backend/config.json`
+укажите `"archive_dir": "/var/lib/science-schools/snapshot"`.
+
 Для первого запуска снапшота с одним GraphChi LPA поставьте в JSON:
 
 ```json

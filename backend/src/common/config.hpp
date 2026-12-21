@@ -8,6 +8,7 @@
 namespace schools {
 
 enum class IngestionSource : std::uint8_t { kApi, kDatabase, kSnapshot };
+enum class SnapshotFileMode : std::uint8_t { kDownload, kArchive };
 
 struct Algorithms {
   bool leiden{true};
@@ -42,6 +43,9 @@ struct Config {
   IngestionSource ingestion_source{};
   double snapshot_download_percent{};
   std::string snapshot_storage_dir{"/var/lib/science-schools/snapshot"};
+  SnapshotFileMode snapshot_file_mode{SnapshotFileMode::kDownload};
+  std::string snapshot_archive_dir{"/var/lib/science-schools/snapshot"};
+  std::string snapshot_release_date;
   bool filter_russian_authors{true};
   int pipeline_parallelism{};
   Algorithms algorithms;

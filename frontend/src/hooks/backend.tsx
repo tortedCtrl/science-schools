@@ -2,6 +2,7 @@
 import { useCallback } from 'react';
 
 import { api } from '../api';
+import { MAX_DISPLAYED_NODES } from '../constants';
 import type { AlgorithmMode } from '../types';
 import type { SerializableGraph } from '../utils/graph';
 
@@ -61,7 +62,7 @@ export type GraphResponse = {
     memberships: Map<string, number[]>;
 };
 
-const DEFAULT_MAX_AUTHORS = 100_000;
+const DEFAULT_MAX_AUTHORS = MAX_DISPLAYED_NODES;
 
 export function useGraph(
     algorithm: AlgorithmMode,

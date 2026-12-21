@@ -356,10 +356,10 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
               <label className="topic-explorer-label" htmlFor="topic-min-collabs">
                 Минимум соавторов (по связям графа)
               </label>
-              <input id="topic-min-collabs" type="number" min="0" max="1000000"
+              <input id="topic-min-collabs" type="number" min="0" max="20000"
                 value={minCollaborators}
                 onChange={(event) => {
-                  setMinCollaborators(Math.min(1000000, Math.max(0,
+                  setMinCollaborators(Math.min(20000, Math.max(0,
                     Math.trunc(Number(event.target.value) || 0))));
                   setAuthorPage(0);
                 }} />

@@ -264,7 +264,8 @@ std::string SerializeSnapshotWork(const openalex::ParsedWork& record) {
   auto authors = nlohmann::json::array();
   for (const auto& author : record.authors) {
     authors.push_back({{"id", author.openalex_id}, {"name", author.name},
-                       {"institution", author.institution_name}});
+                       {"institution", author.institution_name},
+                       {"country_code", author.country_code}});
   }
   auto topics = nlohmann::json::array();
   for (const auto& topic : record.work.topics) {
@@ -278,6 +279,7 @@ std::string SerializeSnapshotWork(const openalex::ParsedWork& record) {
   return nlohmann::json{
       {"id", record.work.openalex_id}, {"title", record.work.title},
       {"year", record.work.year}, {"authors", std::move(authors)},
+      {"updated_date", record.work.updated_date},
       {"topics", std::move(topics)}}.dump();
 }
 
@@ -303,6 +305,24 @@ Status StageSnapshotBatch(
             ORDER BY item->>'id', ordinal
         ) first_occurrences
         ORDER BY ordinal
+        ON CONFLICT (work_id) DO UPDATE
+        SET
+            work = EXCLUDED.work,
+            file_index = EXCLUDED.file_index,
+            position = EXCLUDED.position
+        WHERE COALESCE(EXCLUDED.work->>'updated_date', '') >
+              COALESCE(snapshot_works.work->>'updated_date', '')
+           OR (
+              COALESCE(EXCLUDED.work->>'updated_date', '') =
+              COALESCE(snapshot_works.work->>'updated_date', '')
+              AND EXCLUDED.file_index > snapshot_works.file_index
+           )
+           OR (
+              COALESCE(EXCLUDED.work->>'updated_date', '') =
+              COALESCE(snapshot_works.work->>'updated_date', '')
+              AND EXCLUDED.file_index = snapshot_works.file_index
+              AND EXCLUDED.position > snapshot_works.position
+           )
     )sql",
     soci::use(file_index, "file_index"),
     soci::use(batch, "batch");
@@ -907,10 +927,27 @@ void InsertSnapshotAuthorsAndArticles(soci::session& sql) {
   sql << "INSERT INTO author_to_article SELECT author_id, article_id FROM snapshot_links";
 }
 
+void MaterializeCoauthorshipEdges(soci::session& sql) {
+  sql << R"sql(
+      INSERT INTO coauthorship_edges
+        (source_author_id, target_author_id, weight)
+      SELECT a.author_id, b.author_id, COUNT(*)::integer
+      FROM author_to_article a
+      JOIN author_to_article b
+        ON b.article_id = a.article_id
+       AND a.author_id < b.author_id
+      GROUP BY a.author_id, b.author_id
+      ON CONFLICT (source_author_id, target_author_id) DO UPDATE
+      SET weight = EXCLUDED.weight
+      )sql";
+  sql << "ANALYZE coauthorship_edges";
+}
+
 void PublishSnapshotGraph(soci::session& sql) {
   StageSnapshotAuthorship(sql);
   ClearImportedGraph(sql);
   InsertSnapshotAuthorsAndArticles(sql);
+  MaterializeCoauthorshipEdges(sql);
 }
 
 }  // namespace

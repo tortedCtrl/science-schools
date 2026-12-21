@@ -108,8 +108,15 @@ int main() {
         {
           const schools::ScopedTimer timer{"SnapshotManifest",
                                            config->show_timer_logs};
-          auto selection = schools::openalex::FetchSnapshotWorksFiles(
-              config->snapshot_download_percent);
+          schools::Result<schools::openalex::SnapshotSelection> selection =
+              config->snapshot_file_mode ==
+                      schools::SnapshotFileMode::kArchive
+                  ? schools::openalex::ResolveSnapshotArchiveFiles(
+                        config->snapshot_archive_dir,
+                        config->snapshot_release_date,
+                        config->snapshot_download_percent)
+                  : schools::openalex::FetchSnapshotWorksFiles(
+                        config->snapshot_download_percent);
           if (!selection) {
             spdlog::error("Snapshot manifest check failed: {}",
                           selection.error().message);

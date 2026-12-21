@@ -1,7 +1,7 @@
 {
   "db_pool_size": 8,
   "log_level": "info",
-  "show_timer_logs": false,
+  "show_timer_logs": true,
   "backend_host": "0.0.0.0",
   "backend_port": 8080,
   "frontend_port": "5173",
@@ -13,7 +13,9 @@
   "ingest_concurrency": 16,
   "ingestion": { "source": "snapshot" },
   "snapshot": {
-    "download_percent": 0.001,
+    "mode": "archive",
+    "archive_dir": "/var/lib/science-schools/snapshot",
+    "download_percent": 100,
     "storage_dir": "/var/lib/science-schools/snapshot",
     "filter_russian_authors": false
   },

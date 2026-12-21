@@ -106,7 +106,8 @@ domain::AuthorSummary ReadNode(const soci::row& row) {
 
 }  // namespace
 
-Result<std::vector<domain::Edge>> GraphRepository::ListEdges() {
+Result<std::vector<domain::Edge>> GraphRepository::ListEdges(
+    std::size_t max_edges) {
   auto session = database_.Acquire();
   if (!session) {
     return std::unexpected(session.error());
@@ -116,7 +117,8 @@ Result<std::vector<domain::Edge>> GraphRepository::ListEdges() {
   try {
     soci::transaction transaction(sql);
     sql << "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
-    const auto query = EdgeQuery(ProjectCoauthorship(sql));
+    std::string query = EdgeQuery(ProjectCoauthorship(sql));
+    query += " LIMIT " + std::to_string(max_edges);
     const soci::rowset<soci::row> rows = (sql.prepare << query);
     std::vector<domain::Edge> edges;
     for (const soci::row& row : rows) {

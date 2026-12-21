@@ -51,7 +51,7 @@ services:
       - backend
     volumes:
       - ./backend/config.json:/etc/science-schools/config.json:ro,z
-      - openalex-snapshot:/var/lib/science-schools/snapshot
+      - ${OPENALEX_SNAPSHOT_DIR:-./openalex-snapshot}:/var/lib/science-schools/snapshot:ro
 
   frontend:
     build:
@@ -64,6 +64,5 @@ services:
       - backend
 volumes:
   postgres-data:
-  openalex-snapshot:
 networks:
   backend:

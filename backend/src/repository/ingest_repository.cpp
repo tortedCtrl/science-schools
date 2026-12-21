@@ -7,6 +7,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <unordered_set>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -404,6 +405,7 @@ private:
 Status StageSnapshotFilesFromDisk(
     soci::session& sql,
     std::span<const std::filesystem::path> local_files,
+    const std::unordered_set<std::string>& russian_author_ids,
     std::size_t requested_workers,
     domain::SnapshotImportResult& result
 ) {
@@ -497,10 +499,15 @@ Status StageSnapshotFilesFromDisk(
 
                     auto parsed =
                         openalex::StreamSnapshotWorksFileFromDisk(
-                            local_files[index],
-                            [&](openalex::ParsedWork&& record) -> Status {
-                                const auto row =
-                                    SerializeSnapshotWork(record);
+                             local_files[index],
+    [&](openalex::ParsedWork&& record) -> Status {
+                                if (!openalex::FilterToRussianAuthors(
+                                        record,
+                                        russian_author_ids)) {
+                                    return {};
+                                }
+
+                                const auto row = SerializeSnapshotWork(record);
 
                                 const std::size_t separator =
                                     batch.size() > 1 ? 1 : 0;
@@ -977,11 +984,12 @@ Status IngestRepository::PublishSnapshot(
 }
 Result<domain::SnapshotImportResult>
 IngestRepository::ReplaceGraphFromSnapshot(
-  const openalex::SnapshotSelection& selection,
-  std::span<const std::filesystem::path> local_files,
-  double download_percent,
-  const graph::GraphChiOptions& options,
-  std::size_t workers)
+    const openalex::SnapshotSelection& selection,
+    std::span<const std::filesystem::path> local_files,
+    const std::unordered_set<std::string>& russian_author_ids,
+    double download_percent,
+    const graph::GraphChiOptions& options,
+    std::size_t workers)
   {
   auto session = database_.Acquire();
   if (!session) {
@@ -1011,6 +1019,7 @@ IngestRepository::ReplaceGraphFromSnapshot(
     if (auto loaded = StageSnapshotFilesFromDisk(
           sql,
           local_files,
+          russian_author_ids,
           workers,
           result
       ); !loaded) {

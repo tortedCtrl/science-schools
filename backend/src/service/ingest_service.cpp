@@ -769,11 +769,64 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
       russian_author_ids.size());
 
   if (failed_files.load() > 0) {
+    log_summary("failed", "russian_author_id_parse_failed");
+    
     return MakeError(
         Errc::kParse,
         "Failed to parse {} snapshot files while collecting Russian authors",
         failed_files.load());
   }
+
+
+  // PHASE 3: GraphChi-only streaming import.
+  // Russian author IDs have already been collected.
+
+  if (config_.algorithms.GraphChiOnly()) {
+    spdlog::info(
+        "{}",
+        nlohmann::json({
+            {"event", "snapshot_graphchi_staging_started"},
+            {"selected_files", local_files.size()},
+            {"workers", worker_count},
+            {"russian_authors", russian_author_ids.size()},
+        }).dump());
+
+    auto imported = repository_.ReplaceGraphFromSnapshot(
+        selection,
+        local_files,
+        russian_author_ids,
+        config_.snapshot_download_percent,
+        GraphChiOptionsFrom(config_),
+        worker_count
+    );
+
+    if (!imported) {
+      log_summary("failed", "snapshot_import_failed");
+      return std::unexpected(imported.error());
+    }
+
+    successful_files = imported->successful_files;
+    skipped_files = imported->skipped_files;
+
+    imported_works_count = imported->graph.works;
+    imported_authors_count = imported->imported_authors;
+    graph_authors = imported->graph.authors;
+    edge_count = imported->graph.edges;
+
+    log_summary(
+        skipped_files == 0 &&
+        selection.files.size() == selection.manifest_files
+            ? "success"
+            : "partial",
+        ""
+    );
+
+    return imported->graph;
+  }
+
+  // Non-GraphChi-only modes continue with the existing
+  // local parsing, Russian filtering and PrepareGraph().
+
 
   //parse downloaded local archives.
 

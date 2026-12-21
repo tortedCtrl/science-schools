@@ -6,6 +6,7 @@
 #include <string_view>
 #include <filesystem>
 #include <cstddef>
+#include <unordered_set>
 
 #include "common/config.hpp"
 #include "common/error.hpp"
@@ -49,6 +50,7 @@ class IngestRepository {
   Result<domain::SnapshotImportResult> ReplaceGraphFromSnapshot(
         const openalex::SnapshotSelection& selection,
         std::span<const std::filesystem::path> local_files,
+        const std::unordered_set<std::string>& russian_author_ids,
         double download_percent,
         const graph::GraphChiOptions& options,
         std::size_t workers

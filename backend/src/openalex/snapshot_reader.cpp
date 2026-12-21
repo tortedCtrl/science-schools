@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <algorithm>
+#include <unordered_set>
 #include <spdlog/spdlog.h>
 
 
@@ -203,6 +205,41 @@ Status FinishLine() {
 
 }  // namespace
 
+
+bool FilterToRussianAuthors(
+    ParsedWork& record,
+    const std::unordered_set<std::string>& russian_author_ids
+) {
+    auto& author_ids = record.work.author_ids;
+
+    author_ids.erase(
+        std::remove_if(
+            author_ids.begin(),
+            author_ids.end(),
+            [&](const std::string& id) {
+                return !russian_author_ids.contains(id);
+            }),
+        author_ids.end()
+    );
+
+    if (author_ids.empty()) {
+        return false;
+    }
+
+    record.authors.erase(
+        std::remove_if(
+            record.authors.begin(),
+            record.authors.end(),
+            [&](const domain::Author& author) {
+                return !russian_author_ids.contains(
+                    author.openalex_id
+                );
+            }),
+        record.authors.end()
+    );
+
+    return true;
+}
 
 struct FileWriteContext {
     std::FILE* file{};

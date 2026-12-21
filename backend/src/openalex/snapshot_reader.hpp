@@ -17,6 +17,11 @@ namespace schools::openalex {
 using SnapshotWorkSink = std::function<Status(ParsedWork&&)>;
 using RussianAuthorIdSink = std::function<Status(std::unordered_set<std::string>&&)>;
 
+bool FilterToRussianAuthors(
+    ParsedWork& record,
+    const std::unordered_set<std::string>& russian_author_ids
+);
+
 Status StreamSnapshotRussianAuthorIdsFromDisk(
     const std::filesystem::path& path,
     const RussianAuthorIdSink& sink);

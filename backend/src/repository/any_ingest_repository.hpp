@@ -6,6 +6,8 @@
 #include <string_view>
 #include <cstddef>
 #include <filesystem>
+#include <string>
+#include <unordered_set>
 
 #include "common/config.hpp"
 #include "common/error.hpp"
@@ -54,16 +56,23 @@ anyany_method_n(
     (&self,
      const openalex::SnapshotSelection& selection,
      std::span<const std::filesystem::path> local_files,
+     const std::unordered_set<std::string>& russian_author_ids,
      double percent,
      const graph::GraphChiOptions& options,
      std::size_t workers)
         requires(self.ReplaceGraphFromSnapshot(
-            selection, local_files, percent, options, workers))
+            selection,
+            local_files,
+            russian_author_ids,
+            percent,
+            options,
+            workers))
         ->Result<domain::SnapshotImportResult>);
 anyany_method_n(
     ClusterGraphChiMethod, ClusterGraphChi,
     (&self, const graph::GraphChiOptions& options)
-        requires(self.ClusterGraphChi(options))->Result<domain::IngestResult>);
+        requires(self.ClusterGraphChi(options))
+        ->Result<domain::IngestResult>);
 
 // NOLINTEND(bugprone-crtp-constructor-accessibility)
 

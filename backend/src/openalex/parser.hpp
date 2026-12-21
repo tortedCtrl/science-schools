@@ -15,6 +15,7 @@ struct ParsedWork {
   std::vector<domain::Author> authors;
 };
 
+
 // Converts one Work object shared by API responses and snapshot JSONL records.
 Result<ParsedWork> ParseWorkRecord(const nlohmann::json& item);
 

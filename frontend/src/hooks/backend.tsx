@@ -273,11 +273,17 @@ export async function fetchTopics(): Promise<TopicInfo[]> {
 
 export async function fetchClustersByTopic(
     algorithm: AlgorithmMode,
-    topicId: string
+    topicId: string,
+    filters: { minMembers: number; minTopicWeight: number; sort: 'id' | 'size' | 'weight' }
 ): Promise<TopicCluster[]> {
     const response = await api.get<TopicCluster[]>(
         `/clusters/${algorithm}/topics`,
-        { params: { topic_id: topicId } }
+        { params: {
+            topic_id: topicId,
+            min_members: filters.minMembers,
+            min_topic_weight: filters.minTopicWeight,
+            sort: filters.sort,
+        } }
     );
     if (!Array.isArray(response.data)) {
         throw new Error('Сервер вернул некорректный список кластеров');

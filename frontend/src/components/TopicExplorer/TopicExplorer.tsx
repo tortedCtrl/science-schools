@@ -73,7 +73,7 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     return () => { active = false; };
   }, []);
 
-  const queryKey = topicId && resultKind !== 'authors' ? `${algorithm}:${topicId}` : null;
+  const queryKey = topicId && resultKind !== 'authors' ? JSON.stringify([algorithm, topicId, minMembers, minTopicWeight, sortBy]) : null;
   const clusters = useMemo(
     () => queryKey === clusterResult?.key ? clusterResult.data : [],
     [queryKey, clusterResult]
@@ -84,22 +84,26 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     clusterResult?.key !== queryKey && clusterFailure?.key !== queryKey;
 
   useEffect(() => {
-    if (!topicId || resultKind === 'authors') return;
+    if (!queryKey || !topicId) return;
     let active = true;
-    const requestKey = `${algorithm}:${topicId}`;
-    fetchClustersByTopic(algorithm, topicId)
+    const requestKey = queryKey;
+    fetchClustersByTopic(algorithm, topicId, { minMembers, minTopicWeight, sort: sortBy })
       .then((data) => {
-        if (active) setClusterResult({ key: requestKey, data });
+        if (!active) return;
+        setClusterFailure(null);
+        setClusterResult({ key: requestKey, data });
       })
       .catch((error: unknown) => {
         console.error('Topic clusters API error:', error);
-        if (active) setClusterFailure({
+        if (!active) return;
+        setClusterResult(null);
+        setClusterFailure({
           key: requestKey,
           message: 'Не удалось найти кластеры по теме',
         });
       });
     return () => { active = false; };
-  }, [algorithm, topicId, resultKind]);
+  }, [algorithm, topicId, queryKey, minMembers, minTopicWeight, sortBy]);
 
   const availableTopics = useMemo(() => {
     const q = topicQuery.trim().toLocaleLowerCase();
@@ -113,17 +117,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
   }, [topics, topicQuery]);
 
   const selectedTopic = topics.find((topic) => topic.topic_id === topicId);
-
-  const visibleClusters = useMemo(() => {
-    return clusters
-      .filter((cluster) => cluster.member_count >= minMembers &&
-        cluster.topic_weight >= minTopicWeight)
-      .sort((a, b) => {
-        if (sortBy === 'size') return b.member_count - a.member_count || a.community_id - b.community_id;
-        if (sortBy === 'weight') return b.topic_weight - a.topic_weight || a.community_id - b.community_id;
-        return a.community_id - b.community_id;
-      });
-  }, [clusters, minMembers, minTopicWeight, sortBy]);
 
   // Debounce text inputs so every keystroke does not trigger a SQL request.
   useEffect(() => {
@@ -442,14 +435,14 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
               {clustersError && <p className="topic-explorer-error" role="alert">{clustersError}</p>}
               {!clustersLoading && !clustersError && (
                 <>
-                  <p className="topic-explorer-count">Найдено кластеров: {visibleClusters.length}</p>
+                  <p className="topic-explorer-count">Найдено кластеров: {clusters.length}</p>
                   {resultKind === 'communities' && (
                     <p className="topic-explorer-hint">
                       Сообщества здесь — алгоритмические кластеры, не подтверждённые научные школы.
                     </p>
                   )}
                   <div className="topic-explorer-result-list">
-                    {visibleClusters.slice(0, 30).map((cluster) => {
+                    {clusters.slice(0, 30).map((cluster) => {
                       const expanded = expandedIds.has(cluster.community_id);
                       const maxShown = expanded ? 50 : 3;
                       return (
@@ -481,10 +474,10 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
                       );
                     })}
                   </div>
-                  {visibleClusters.length > 30 && (
+                  {clusters.length > 30 && (
                     <p className="topic-explorer-hint">Показаны первые 30 кластеров.</p>
                   )}
-                  {!visibleClusters.length && (
+                  {!clusters.length && (
                     <p className="topic-explorer-hint">По выбранной теме и фильтрам кластеров нет.</p>
                   )}
                 </>

@@ -457,8 +457,29 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
               const std::string topic_id =
                   request.get_param_value("topic_id");
 
-              SendBody(response,
-                        query.ListClustersByTopicJson(algorithm, topic_id));
+              domain::ClusterTopicFilters filters;
+              const auto read_number = [&](const char* key, auto& value) {
+                if (!request.has_param(key)) return true;
+                const auto text = request.get_param_value(key);
+                const auto end = text.data() + text.size();
+                const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+                return ec == std::errc{} && ptr == end;
+              };
+              if (request.has_param("sort")) {
+                filters.sort = request.get_param_value("sort");
+              }
+              if (!read_number("min_members", filters.min_members) ||
+                  filters.min_members < 1 ||
+                  !read_number("min_topic_weight", filters.min_topic_weight) ||
+                  !std::isfinite(filters.min_topic_weight) ||
+                  filters.min_topic_weight < 0 ||
+                  (filters.sort != "id" && filters.sort != "size" &&
+                   filters.sort != "weight")) {
+                SendJson(response, R"({"error":"invalid cluster filters"})", 400);
+                return;
+              }
+              SendBody(response, query.ListClustersByTopicJson(
+                                     algorithm, topic_id, filters));
             });
 
   // Full cluster content.

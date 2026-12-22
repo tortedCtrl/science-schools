@@ -9,7 +9,6 @@
 #include <span>
 #include <string>
 #include <vector>
-#include <map>
 #include <utility>
 
 #include "repository/community_write.hpp"
@@ -184,7 +183,8 @@ CommunityRepository::ListClusterMetadata(std::string_view algorithm) {
 
 Result<std::vector<domain::ClusterByTopic>>
 CommunityRepository::ListClustersByTopic(
-    std::string_view algorithm, std::string_view topic_id) {
+    std::string_view algorithm, std::string_view topic_id,
+    const domain::ClusterTopicFilters& filters) {
   auto session = database_.Acquire();
   if (!session) {
     return std::unexpected(session.error());
@@ -205,7 +205,7 @@ CommunityRepository::ListClustersByTopic(
             "SELECT ct.community_id, ct.weight, ct.article_count "
             "FROM community_topics ct "
             "JOIN latest_run lr ON lr.id = ct.run_id "
-            "WHERE ct.topic_id = :topic_id"
+            "WHERE ct.topic_id = :topic_id AND ct.weight >= :min_weight"
             "), community_counts AS ("
             "SELECT ac.community_id, "
             "COUNT(DISTINCT ac.author_id) AS member_count "
@@ -223,36 +223,34 @@ CommunityRepository::ListClustersByTopic(
             "ON ac.community_id = cc.community_id "
             "JOIN latest_run lr ON lr.id = ac.run_id "
             "JOIN authors a ON a.id = ac.author_id "
-            "ORDER BY cc.community_id, a.id",
-         soci::use(algorithm_name), soci::use(topic_id_value));
+            "WHERE cc.member_count >= :min_members "
+            "ORDER BY CASE :sort_mode "
+            "WHEN 'size' THEN cc.member_count "
+            "WHEN 'weight' THEN tc.weight END DESC, "
+            "cc.community_id, a.id",
+         soci::use(algorithm_name), soci::use(topic_id_value),
+         soci::use(filters.min_topic_weight), soci::use(filters.min_members),
+         soci::use(filters.sort));
 
-    std::map<std::int32_t, domain::ClusterByTopic> cluster_map;
+    std::vector<domain::ClusterByTopic> clusters;
 
     for (const soci::row& row : rows) {
       const auto community_id = row.get<std::int32_t>(0);
 
-      auto result = cluster_map.try_emplace(
-          community_id,
-          domain::ClusterByTopic{
-              .community_id = community_id,
-              .member_count = row.get<std::int64_t>(1),
-              .topic_weight = row.get<double>(2),
-              .topic_article_count = row.get<std::int32_t>(3),
-              .authors = {},
-          });
-
-      result.first->second.authors.push_back({
+      if (clusters.empty() || clusters.back().community_id != community_id) {
+        clusters.push_back({
+            .community_id = community_id,
+            .member_count = row.get<std::int64_t>(1),
+            .topic_weight = row.get<double>(2),
+            .topic_article_count = row.get<std::int32_t>(3),
+            .authors = {},
+        });
+      }
+      clusters.back().authors.push_back({
           .author_id = row.get<std::int32_t>(4),
           .openalex_id = row.get<std::string>(5),
           .name = row.get<std::string>(6),
       });
-    }
-
-    std::vector<domain::ClusterByTopic> clusters;
-    clusters.reserve(cluster_map.size());
-
-    for (auto& entry : cluster_map) {
-      clusters.push_back(std::move(entry.second));
     }
 
     return clusters;

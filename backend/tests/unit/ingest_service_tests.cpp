@@ -15,6 +15,11 @@
 #include <utility>
 #include <vector>
 #include <unordered_set>
+#include <httplib.h>
+#include <zlib.h>
+#include <iterator>
+#include <thread>
+#include <unordered_map>
 
 #include "common/config.hpp"
 #include "common/error.hpp"
@@ -289,6 +294,72 @@ void CheckError(const Result<IngestResult>& result, Errc code) {
   CHECK(result.error().code == code);
   CHECK(result.error().message == "injected error");
 }
+
+std::string GzipCompress(const std::string& input) {
+  z_stream stream{};
+  REQUIRE(deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
+                      MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+
+  std::string output;
+  output.resize(deflateBound(
+      &stream, static_cast<uLong>(input.size())));
+
+  stream.next_in = reinterpret_cast<Bytef*>(
+      const_cast<char*>(input.data()));
+  stream.avail_in = static_cast<uInt>(input.size());
+  stream.next_out = reinterpret_cast<Bytef*>(output.data());
+  stream.avail_out = static_cast<uInt>(output.size());
+
+  const int result = deflate(&stream, Z_FINISH);
+  REQUIRE(result == Z_STREAM_END);
+
+  output.resize(stream.total_out);
+  deflateEnd(&stream);
+  return output;
+}
+
+class LocalSnapshotHttpServer {
+ public:
+  explicit LocalSnapshotHttpServer(
+      const std::vector<std::pair<std::string, std::string>>& files) {
+    for (const auto& [path, jsonl] : files) {
+      files_[path] = GzipCompress(jsonl);
+      const auto body = files_[path];
+
+      server_.Get(path, [body](const httplib::Request&,
+                               httplib::Response& response) {
+        response.set_content(body, "application/gzip");
+      });
+    }
+
+    const int port = server_.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+
+    base_url_ = "http://127.0.0.1:" + std::to_string(port);
+    listener_ = std::jthread([this] {
+      server_.listen_after_bind();
+    });
+    server_.wait_until_ready();
+  }
+
+  ~LocalSnapshotHttpServer() {
+    server_.stop();
+  }
+
+  std::string Url(const std::string& path) const {
+    return base_url_ + path;
+  }
+
+  std::size_t ContentLength(const std::string& path) const {
+    return files_.at(path).size();
+  }
+
+ private:
+  httplib::Server server_;
+  std::jthread listener_;
+  std::string base_url_;
+  std::unordered_map<std::string, std::string> files_;
+};
 
 TEST_CASE(
     "mixed ingest uses pairs for Leiden and BigCLAM without storing them") {
@@ -570,13 +641,20 @@ TEST_CASE(
   CHECK(fixture.communities.bigclam_memberships.empty());
 }
 
-TEST_CASE(
-    "snapshot ingest publishes the prepared graph and both results once") {
-  const LocalSnapshotFile file{
-      R"json({"id":"W1","title":"Shared work","publication_year":2025,"authorships":[{"author":{"id":"A1","display_name":"Anna"}},{"author":{"id":"A2","display_name":"Boris"}},{"author":{"id":"A3","display_name":"Clara"}}],"topics":[{"id":"T1","display_name":"Vision","score":0.8}]})json"};
+TEST_CASE("snapshot ingest publishes the prepared graph and both results once") {
+  const std::string snapshot_json =
+      R"json({"id":"W1","title":"Shared work","publication_year":2025,"authorships":[{"author":{"id":"A1","display_name":"Anna"}},{"author":{"id":"A2","display_name":"Boris"}},{"author":{"id":"A3","display_name":"Clara"}}],"topics":[{"id":"T1","display_name":"Vision","score":0.8}]})json";
+
+  LocalSnapshotHttpServer server{{
+      {"/snapshot", snapshot_json + "\n"},
+  }};
+
   schools::openalex::SnapshotSelection selection{};
   selection.release_date = "2026-10-14";
-  selection.files.push_back({.url = file.Url(), .content_length = 1});
+  selection.files.push_back({
+      .url = server.Url("/snapshot"),
+      .content_length = server.ContentLength("/snapshot"),
+  });
   selection.manifest_files = 1;
 
   Fixture fixture;
@@ -603,10 +681,16 @@ TEST_CASE(
 }
 
 TEST_CASE("incomplete snapshot download never publishes partial data") {
-  const LocalSnapshotFile invalid{"not JSON\n"};
+  LocalSnapshotHttpServer server{{
+      {"/invalid", "not JSON\n"},
+  }};
+
   schools::openalex::SnapshotSelection selection{};
   selection.release_date = "2026-10-14";
-  selection.files.push_back({.url = invalid.Url(), .content_length = 1});
+  selection.files.push_back({
+      .url = server.Url("/invalid"),
+      .content_length = server.ContentLength("/invalid"),
+  });
   selection.manifest_files = 1;
 
   Fixture fixture;
@@ -643,15 +727,17 @@ TEST_CASE("GraphChi-only snapshot uses the streaming import") {
   fixture.config.ingestion_source = schools::IngestionSource::kSnapshot;
   fixture.config.ingest_concurrency = 16;
   fixture.config.snapshot_download_percent = 15.0;
-  const LocalSnapshotFile first{"{}"};
-  const LocalSnapshotFile second{"{}"};
+  LocalSnapshotHttpServer server{{
+    {"/first", "{}\n"},
+    {"/second", "{}\n"},
+  }};
   fixture.repository.streamed_snapshot = schools::domain::SnapshotImportResult{
       .graph = {.authors = 3, .works = 2, .edges = 3},
       .successful_files = 2, .imported_authors = 3};
   const schools::openalex::SnapshotSelection selection{
       .release_date = "2026-10-14", .files = {
-            {.url = first.Url(), .content_length = 2},
-            {.url = second.Url(), .content_length = 2},
+            {.url = server.Url("/first"), .content_length = server.ContentLength("/first")},
+            {.url = server.Url("/second"), .content_length = server.ContentLength("/second")},
         },
       .manifest_files = 2};
   auto service = fixture.Service();

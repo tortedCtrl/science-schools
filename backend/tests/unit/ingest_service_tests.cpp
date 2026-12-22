@@ -168,7 +168,7 @@ struct FakeGraphRepository {
   Result<std::vector<ArticleTopicInput>> articles{
       std::vector<ArticleTopicInput>{}};
 
-  Result<std::vector<Edge>> ListEdges() {
+  Result<std::vector<Edge>> ListEdges(std::size_t) {
     calls.emplace_back("list_edges");
     return edges;
   }
@@ -256,11 +256,23 @@ Work MakeWork(std::string id, std::vector<std::string> authors) {
 
 struct Fixture {
   Fixture() {
+    static std::atomic<unsigned int> next_directory{0};
+    snapshot_storage_dir =
+        std::filesystem::temp_directory_path() /
+        ("science-schools-ingest-test-" + std::to_string(getpid()) + "-" +
+         std::to_string(next_directory.fetch_add(1)));
+    config.snapshot_storage_dir = snapshot_storage_dir.string();
     config.bigclam_communities = 1;
     config.pipeline_parallelism = 2;
   }
 
+  ~Fixture() {
+    std::error_code ignored;
+    std::filesystem::remove_all(snapshot_storage_dir, ignored);
+  }
+
   schools::Config config{};
+  std::filesystem::path snapshot_storage_dir;
   std::vector<std::string> calls;
   FakeIngestRepository repository{calls};
   FakeGraphRepository graph{calls};
@@ -658,6 +670,7 @@ TEST_CASE("snapshot ingest publishes the prepared graph and both results once") 
   selection.manifest_files = 1;
 
   Fixture fixture;
+  fixture.config.filter_russian_authors = false;
   fixture.config.snapshot_download_percent = 0.1;
   auto service = fixture.Service();
   const auto result = service.RunSnapshot(selection);
@@ -694,6 +707,7 @@ TEST_CASE("incomplete snapshot download never publishes partial data") {
   selection.manifest_files = 1;
 
   Fixture fixture;
+  fixture.config.filter_russian_authors = false;
   auto service = fixture.Service();
   const auto result = service.RunSnapshot(selection);
 

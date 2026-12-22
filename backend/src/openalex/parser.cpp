@@ -72,6 +72,7 @@ domain::Work ParseWorkFields(const Json& item) {
   work.openalex_id = GetString(item, "id");
   work.title = GetString(item, "title");
   work.year = GetInt(item, "publication_year");
+  work.updated_date = GetString(item, "updated_date");
 
   if (item.contains("topics") && item["topics"].is_array()) {
     for (const Json& topic_json : item["topics"]) {
@@ -175,6 +176,7 @@ Result<ParsedWork> ParseWorkRecord(const Json& item) {
           for (const Json& institution : authorship["institutions"]) {
             if (institution.is_object()) {
               parsed.institution_name = GetString(institution, "display_name");
+              parsed.country_code = GetString(institution, "country_code");
               break;
             }
           }

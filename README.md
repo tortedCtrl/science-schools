@@ -59,13 +59,22 @@ VCPKG_ROOT=/home/ВАШ_ПОЛЬЗОВАТЕЛЬ_WSL/vcpkg
 - `"mode": "download"` — получать manifest и скачивать отсутствующие файлы заново;
 - `"mode": "archive"` — не обращаться к сети и читать уже сохранённые файлы.
 
-Для archive-режима поддерживается layout `archive_dir/<release_date>/<N>.gz`:
+Для archive-режима поддерживается рекурсивный layout OpenAlex:
+
+```text
+archive_dir/
+└── updated_date=YYYY-MM-DD/
+    └── part_XXXX.gz
+```
+
+Если `release_date` не указан, backend читает все каталоги `updated_date=*`
+и все partition-файлы внутри них. Файлы сортируются по дате обновления и номеру
+partition, поэтому более новая версия работы заменяет более раннюю.
 
 ```json
 "snapshot": {
   "mode": "archive",
   "archive_dir": "/var/lib/science-schools/snapshot",
-  "release_date": "2026-10-14",
   "download_percent": 100
 }
 ```

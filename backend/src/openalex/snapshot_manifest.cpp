@@ -151,49 +151,8 @@ Result<SnapshotSelection> ResolveSnapshotArchiveFiles(
 
   std::filesystem::path files_dir = archive_dir;
   std::string resolved_release_date{release_date};
-
   if (!resolved_release_date.empty()) {
     files_dir /= resolved_release_date;
-  } else {
-    std::vector<std::filesystem::path> date_dirs;
-    for (const auto& entry :
-         std::filesystem::directory_iterator(archive_dir, ec)) {
-      if (ec) {
-        break;
-      }
-      if (entry.is_directory(ec) && !ec) {
-        date_dirs.push_back(entry.path());
-      }
-    }
-    if (ec) {
-      return MakeError(Errc::kUnavailable,
-                       "cannot scan snapshot archive directory: {}",
-                       ec.message());
-    }
-    std::ranges::sort(date_dirs, [](const auto& left, const auto& right) {
-      return left.filename().string() < right.filename().string();
-    });
-    for (auto iterator = date_dirs.rbegin(); iterator != date_dirs.rend();
-         ++iterator) {
-      std::error_code scan_ec;
-      bool has_gzip = false;
-      for (const auto& entry :
-           std::filesystem::directory_iterator(*iterator, scan_ec)) {
-        if (scan_ec) {
-          break;
-        }
-        if (entry.is_regular_file(scan_ec) && !scan_ec &&
-            entry.path().extension() == ".gz") {
-          has_gzip = true;
-          break;
-        }
-      }
-      if (!scan_ec && has_gzip) {
-        files_dir = *iterator;
-        resolved_release_date = iterator->filename().string();
-        break;
-      }
-    }
   }
 
   if (!std::filesystem::is_directory(files_dir, ec) || ec) {
@@ -204,7 +163,7 @@ Result<SnapshotSelection> ResolveSnapshotArchiveFiles(
 
   std::vector<std::filesystem::path> paths;
   for (const auto& entry :
-       std::filesystem::directory_iterator(files_dir, ec)) {
+       std::filesystem::recursive_directory_iterator(files_dir, ec)) {
     if (ec) {
       break;
     }
@@ -223,22 +182,71 @@ Result<SnapshotSelection> ResolveSnapshotArchiveFiles(
                      files_dir.string());
   }
 
-  std::ranges::sort(paths, [](const auto& left, const auto& right) {
+  std::ranges::sort(paths, [&](const auto& left, const auto& right) {
+    const auto relative_left = left.lexically_relative(files_dir).string();
+    const auto relative_right = right.lexically_relative(files_dir).string();
+
+    std::string left_date;
+    std::string right_date;
+    for (const auto& component :
+         left.lexically_relative(files_dir).parent_path()) {
+      const std::string name = component.string();
+      if (name.starts_with("updated_date=")) {
+        left_date = name.substr(std::string_view{"updated_date="}.size());
+        break;
+      }
+    }
+    for (const auto& component :
+         right.lexically_relative(files_dir).parent_path()) {
+      const std::string name = component.string();
+      if (name.starts_with("updated_date=")) {
+        right_date = name.substr(std::string_view{"updated_date="}.size());
+        break;
+      }
+    }
+    if (left_date != right_date) {
+      return left_date < right_date;
+    }
+
     std::uint64_t left_index{};
     std::uint64_t right_index{};
     const auto left_name = left.stem().string();
     const auto right_name = right.stem().string();
-    const auto left_parsed = std::from_chars(
-        left_name.data(), left_name.data() + left_name.size(), left_index);
-    const auto right_parsed = std::from_chars(
-        right_name.data(), right_name.data() + right_name.size(), right_index);
-    if (left_parsed.ec == std::errc{} && left_parsed.ptr == left_name.data() + left_name.size() &&
-        right_parsed.ec == std::errc{} && right_parsed.ptr == right_name.data() + right_name.size()) {
+    constexpr std::string_view kPartPrefix{"part_"};
+    const auto parse_index = [&](std::string_view name,
+                                 std::uint64_t& index) {
+      if (name.starts_with(kPartPrefix)) {
+        name.remove_prefix(kPartPrefix.size());
+      }
+      const auto parsed = std::from_chars(
+          name.data(), name.data() + name.size(), index);
+      return parsed.ec == std::errc{} &&
+             parsed.ptr == name.data() + name.size();
+    };
+    const bool left_parsed = parse_index(left_name, left_index);
+    const bool right_parsed = parse_index(right_name, right_index);
+    if (left_parsed && right_parsed && left_index != right_index) {
       return left_index < right_index;
     }
-    return left.filename().string() < right.filename().string();
+    return relative_left < relative_right;
   });
 
+  if (resolved_release_date.empty() && !paths.empty()) {
+    for (auto iterator = paths.rbegin(); iterator != paths.rend(); ++iterator) {
+      for (const auto& component :
+           iterator->lexically_relative(files_dir).parent_path()) {
+        const std::string name = component.string();
+        if (name.starts_with("updated_date=")) {
+          resolved_release_date =
+              name.substr(std::string_view{"updated_date="}.size());
+          break;
+        }
+      }
+      if (!resolved_release_date.empty()) {
+        break;
+      }
+    }
+  }
   SnapshotSelection selection;
   selection.release_date =
       resolved_release_date.empty() ? "local" : resolved_release_date;

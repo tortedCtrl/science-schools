@@ -138,6 +138,7 @@ TEST_CASE("work parser preserves publication metadata") {
   Json work = WorkWithAuthor();
   work["title"] = "Компьютерное зрение";
   work["publication_year"] = 2025;
+  work["updated_date"] = "2026-10-14T16:39:01.820Z";
 
   const auto result = ParseWorks(Page(Json::array({work})), {kAnnaId});
 
@@ -146,6 +147,8 @@ TEST_CASE("work parser preserves publication metadata") {
   CHECK(result->at(0).openalex_id == "https://openalex.org/W1");
   CHECK(result->at(0).title == "Компьютерное зрение");
   CHECK(result->at(0).year == 2025);
+  CHECK(result->at(0).updated_date ==
+        "2026-10-14T16:39:01.820Z");
   CHECK(result->at(0).author_ids == std::vector<std::string>{kAnnaId});
   CHECK(result->at(0).topics.empty());
 }
@@ -404,6 +407,37 @@ TEST_CASE("snapshot archive resolver preserves part partition file names") {
         (date_dir / "part_0000.gz").string());
   CHECK(result->files.at(1).url ==
         (date_dir / "part_0092.gz").string());
+
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("snapshot archive resolver recursively reads every updated-date directory") {
+  const auto root =
+      std::filesystem::temp_directory_path() /
+      ("science-schools-all-dates-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  const auto old_dir = root / "updated_date=2014-06-01";
+  const auto new_dir = root / "updated_date=2026-10-14";
+  std::filesystem::create_directories(old_dir);
+  std::filesystem::create_directories(new_dir);
+
+  std::ofstream old_file{old_dir / "part_0000.gz", std::ios::binary};
+  old_file << "old";
+  std::ofstream new_file{new_dir / "part_0000.gz", std::ios::binary};
+  new_file << "new";
+
+  const auto result =
+      schools::openalex::ResolveSnapshotArchiveFiles(root, "", 100.0);
+
+  REQUIRE(result.has_value());
+  CHECK(result->release_date == "2026-10-14");
+  CHECK(result->manifest_files == 2);
+  REQUIRE(result->files.size() == 2);
+  CHECK(result->files.at(0).url ==
+        (old_dir / "part_0000.gz").string());
+  CHECK(result->files.at(1).url ==
+        (new_dir / "part_0000.gz").string());
 
   std::error_code ec;
   std::filesystem::remove_all(root, ec);

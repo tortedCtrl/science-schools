@@ -212,12 +212,22 @@ bool FilterToRussianAuthors(
 ) {
     auto& author_ids = record.work.author_ids;
 
+    std::unordered_set<std::string> latest_russian_ids;
+    for (const auto& author : record.authors) {
+        if (author.country_code == "RU") {
+            latest_russian_ids.insert(author.openalex_id);
+        } else if (author.country_code.empty() &&
+                   russian_author_ids.contains(author.openalex_id)) {
+            latest_russian_ids.insert(author.openalex_id);
+        }
+    }
+
     author_ids.erase(
         std::remove_if(
             author_ids.begin(),
             author_ids.end(),
             [&](const std::string& id) {
-                return !russian_author_ids.contains(id);
+                return !latest_russian_ids.contains(id);
             }),
         author_ids.end()
     );
@@ -231,9 +241,7 @@ bool FilterToRussianAuthors(
             record.authors.begin(),
             record.authors.end(),
             [&](const domain::Author& author) {
-                return !russian_author_ids.contains(
-                    author.openalex_id
-                );
+                return !latest_russian_ids.contains(author.openalex_id);
             }),
         record.authors.end()
     );

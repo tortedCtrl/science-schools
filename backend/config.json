@@ -18,7 +18,7 @@
     "download_percent": 100,
     "storage_dir": "/var/lib/science-schools/snapshot"
   },
-  "pipeline": { "algorithms": ["graphchi", "leiden", "bigclam"], "parallelism": 4, "graphchi_memory_mb": 256 },
+  "pipeline": { "algorithms": ["graphchi"], "parallelism": 4, "graphchi_memory_mb": 256 },
   "bigclam_communities": 10,
   "openalex_rps": 5.0,
   "openalex_max_retries": 10

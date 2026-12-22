@@ -887,34 +887,26 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
           auto status = openalex::StreamSnapshotWorksFileFromDisk(
               local_files[index],
               [&](openalex::ParsedWork&& record) -> Status {
-                auto& author_ids = record.work.author_ids;
-
-                author_ids.erase(
-                    std::remove_if(
-                        author_ids.begin(),
-                        author_ids.end(),
-                        [&](const std::string& id) {
-                          return !russian_author_ids.contains(id);
-                        }),
-                    author_ids.end());
-
-                if (author_ids.empty()) {
+                if (!openalex::FilterToRussianAuthors(
+                        record, russian_author_ids)) {
                   return {};
                 }
 
-                record.authors.erase(
-                    std::remove_if(
-                        record.authors.begin(),
-                        record.authors.end(),
-                        [&](const domain::Author& author) {
-                          return !russian_author_ids.contains(author.openalex_id);
-                        }),
-                    record.authors.end());
-
                 const std::string id = record.work.openalex_id;
+                record.work.snapshot_index =
+                    static_cast<std::int64_t>(index);
 
-                if (!bucket.works.emplace(
-                        id, std::move(record.work)).second) {
+                auto existing = bucket.works.find(id);
+                if (existing == bucket.works.end()) {
+                  bucket.works.emplace(id, std::move(record.work));
+                } else if (record.work.updated_date >
+                           existing->second.updated_date ||
+                           (record.work.updated_date ==
+                                existing->second.updated_date &&
+                            record.work.snapshot_index >
+                                existing->second.snapshot_index)) {
+                    existing->second = std::move(record.work);
+                } else {
                   return {};
                 }
 
@@ -967,7 +959,16 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
   skipped_files = failed_files.load(std::memory_order_relaxed);
 
   for (auto& bucket : buckets) {
-    works.merge(bucket.works);
+    for (auto& [id, work] : bucket.works) {
+      auto existing = works.find(id);
+      if (existing == works.end()) {
+        works.emplace(id, std::move(work));
+      } else if (work.updated_date > existing->second.updated_date ||
+                 (work.updated_date == existing->second.updated_date &&
+                  work.snapshot_index > existing->second.snapshot_index)) {
+        existing->second = std::move(work);
+      }
+    }
     authors_by_id.merge(bucket.authors);
   }
 

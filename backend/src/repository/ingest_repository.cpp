@@ -264,7 +264,8 @@ std::string SerializeSnapshotWork(const openalex::ParsedWork& record) {
   auto authors = nlohmann::json::array();
   for (const auto& author : record.authors) {
     authors.push_back({{"id", author.openalex_id}, {"name", author.name},
-                       {"institution", author.institution_name}});
+                       {"institution", author.institution_name},
+                       {"country_code", author.country_code}});
   }
   auto topics = nlohmann::json::array();
   for (const auto& topic : record.work.topics) {
@@ -278,6 +279,7 @@ std::string SerializeSnapshotWork(const openalex::ParsedWork& record) {
   return nlohmann::json{
       {"id", record.work.openalex_id}, {"title", record.work.title},
       {"year", record.work.year}, {"authors", std::move(authors)},
+      {"updated_date", record.work.updated_date},
       {"topics", std::move(topics)}}.dump();
 }
 
@@ -308,7 +310,19 @@ Status StageSnapshotBatch(
             work = EXCLUDED.work,
             file_index = EXCLUDED.file_index,
             position = EXCLUDED.position
-        WHERE EXCLUDED.file_index < snapshot_works.file_index
+        WHERE COALESCE(EXCLUDED.work->>'updated_date', '') >
+              COALESCE(snapshot_works.work->>'updated_date', '')
+           OR (
+              COALESCE(EXCLUDED.work->>'updated_date', '') =
+              COALESCE(snapshot_works.work->>'updated_date', '')
+              AND EXCLUDED.file_index > snapshot_works.file_index
+           )
+           OR (
+              COALESCE(EXCLUDED.work->>'updated_date', '') =
+              COALESCE(snapshot_works.work->>'updated_date', '')
+              AND EXCLUDED.file_index = snapshot_works.file_index
+              AND EXCLUDED.position > snapshot_works.position
+           )
     )sql",
     soci::use(file_index, "file_index"),
     soci::use(batch, "batch");

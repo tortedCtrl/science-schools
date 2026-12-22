@@ -300,8 +300,26 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
   });
 
   server.Get("/edges",
-             [&query](const httplib::Request&, httplib::Response& response) {
-               SendBody(response, query.ListEdgesJson());
+             [&query](const httplib::Request& request,
+                      httplib::Response& response) {
+               std::size_t max_edges = service::kMaxGraphEdges;
+               if (request.has_param("max_edges")) {
+                 const std::string text =
+                     request.get_param_value("max_edges");
+                 std::size_t parsed{};
+                 const auto [end, error] =
+                     std::from_chars(text.data(), text.data() + text.size(),
+                                     parsed);
+                 if (error != std::errc{} || end != text.data() + text.size() ||
+                     parsed == 0) {
+                   SendJson(response,
+                            R"({"error":"max_edges must be a positive integer"})",
+                            400);
+                   return;
+                 }
+                 max_edges = parsed;
+               }
+               SendBody(response, query.ListEdgesJson(max_edges));
              });
 
   server.Get("/graph",

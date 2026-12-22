@@ -16,7 +16,8 @@ namespace schools::repository {
 // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
 anyany_method_n(
     ListEdgesMethod, ListEdges,
-    (&self) requires(self.ListEdges())->Result<std::vector<domain::Edge>>);
+    (&self, std::size_t max_edges) requires(self.ListEdges(max_edges))
+        ->Result<std::vector<domain::Edge>>);
 anyany_method_n(GetGraphMethod, GetGraph,
                 (&self,
                  std::string_view algorithm, domain::GraphScope scope)

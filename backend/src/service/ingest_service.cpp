@@ -1067,7 +1067,7 @@ Result<domain::IngestResult> IngestService::RunFromDatabase(Algorithms selected)
   std::vector<domain::Edge> edges;
   {
     const schools::ScopedTimer timer{"LoadEdges", config_.show_timer_logs};
-    auto loaded = graph_.ListEdges();
+    auto loaded = graph_.ListEdges(100'000);
     if (!loaded) {
       return std::unexpected(loaded.error());
     }

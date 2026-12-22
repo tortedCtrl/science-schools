@@ -859,10 +859,27 @@ void InsertSnapshotAuthorsAndArticles(soci::session& sql) {
   sql << "INSERT INTO author_to_article SELECT author_id, article_id FROM snapshot_links";
 }
 
+void MaterializeCoauthorshipEdges(soci::session& sql) {
+  sql << R"sql(
+      INSERT INTO coauthorship_edges
+        (source_author_id, target_author_id, weight)
+      SELECT a.author_id, b.author_id, COUNT(*)::integer
+      FROM author_to_article a
+      JOIN author_to_article b
+        ON b.article_id = a.article_id
+       AND a.author_id < b.author_id
+      GROUP BY a.author_id, b.author_id
+      ON CONFLICT (source_author_id, target_author_id) DO UPDATE
+      SET weight = EXCLUDED.weight
+      )sql";
+  sql << "ANALYZE coauthorship_edges";
+}
+
 void PublishSnapshotGraph(soci::session& sql) {
   StageSnapshotAuthorship(sql);
   ClearImportedGraph(sql);
   InsertSnapshotAuthorsAndArticles(sql);
+  MaterializeCoauthorshipEdges(sql);
 }
 
 }  // namespace

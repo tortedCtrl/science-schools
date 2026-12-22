@@ -306,8 +306,12 @@ Result<std::string> QueryService::GetAuthorCardJson(std::int32_t author_id)
   return AuthorCardJson(response).dump();
 }
 
-Result<std::string> QueryService::ListEdgesJson() {
-  auto edges = graph_.ListEdges();
+Result<std::string> QueryService::ListEdgesJson(std::size_t max_edges) {
+  if (max_edges == 0) {
+    return MakeError(Errc::kInvalidArgument,
+                     "max_edges must be greater than zero");
+  }
+  auto edges = graph_.ListEdges(std::min(max_edges, kMaxGraphEdges));
   if (!edges) {
     return std::unexpected(edges.error());
   }

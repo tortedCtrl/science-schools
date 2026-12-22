@@ -89,7 +89,8 @@ struct FakeGraph {
   Result<std::vector<Edge>> edges_result{std::vector<Edge>{}};
   Result<GraphData> graph_result{GraphData{}};
 
-  [[nodiscard]] Result<std::vector<Edge>> ListEdges() const {
+  [[nodiscard]] Result<std::vector<Edge>> ListEdges(
+      std::size_t /*max_edges*/) const {
     return edges_result;
   }
   Result<GraphData> GetGraph(std::string_view algorithm, schools::domain::GraphScope scope) {

@@ -42,6 +42,7 @@ struct Config {
   IngestionSource ingestion_source{};
   double snapshot_download_percent{};
   std::string snapshot_storage_dir{"/var/lib/science-schools/snapshot"};
+  bool filter_russian_authors{true};
   int pipeline_parallelism{};
   Algorithms algorithms;
   int graphchi_memory_mb{256};

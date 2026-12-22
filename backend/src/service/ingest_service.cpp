@@ -702,79 +702,81 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
       std::max(local_files.size() / 10, std::size_t{10});
 
   // PHASE 2: collect Russian author IDs
-  std::vector<std::unordered_set<std::string>> russian_id_buckets(worker_count);
+  std::unordered_set<std::string> russian_author_ids;
+  if (config_.filter_russian_authors) {
+    std::vector<std::unordered_set<std::string>> russian_id_buckets(worker_count);
 
-  next_file.store(0);
-  completed_files.store(0);
-  downloaded_files.store(0);
-  failed_files.store(0);
+    next_file.store(0);
+    completed_files.store(0);
+    downloaded_files.store(0);
+    failed_files.store(0);
 
-  {
-    const schools::ScopedTimer parse_timer{
-        "SnapshotRussianAuthors", config_.show_timer_logs};
+    {
+      const schools::ScopedTimer parse_timer{
+          "SnapshotRussianAuthors", config_.show_timer_logs};
 
-    std::vector<std::jthread> workers;
-    workers.reserve(worker_count);
+      std::vector<std::jthread> workers;
+      workers.reserve(worker_count);
 
-    for (std::size_t worker = 0; worker < worker_count; ++worker) {
-      workers.emplace_back([&, worker] {
-        while (true) {
-          const std::size_t index =
-              next_file.fetch_add(1, std::memory_order_relaxed);
+      for (std::size_t worker = 0; worker < worker_count; ++worker) {
+        workers.emplace_back([&, worker] {
+          while (true) {
+            const std::size_t index =
+                next_file.fetch_add(1, std::memory_order_relaxed);
 
-          if (index >= local_files.size()) {
-            break;
+            if (index >= local_files.size()) {
+              break;
+            }
+
+            const auto status =
+                openalex::StreamSnapshotRussianAuthorIdsFromDisk(
+                    local_files[index],
+                    [&](std::unordered_set<std::string>&& ids) -> Status {
+                      auto& bucket = russian_id_buckets[worker];
+                      bucket.insert(
+                          std::make_move_iterator(ids.begin()),
+                          std::make_move_iterator(ids.end()));
+                      return {};
+                    });
+
+            if (status) {
+              downloaded_files.fetch_add(1, std::memory_order_relaxed);
+            } else {
+              failed_files.fetch_add(1, std::memory_order_relaxed);
+              spdlog::error(
+                  "Failed to parse Russian author IDs from {}: {}",
+                  local_files[index].string(),
+                  status.error().message);
+            }
+
+            completed_files.fetch_add(1, std::memory_order_relaxed);
           }
+        });
+      }
 
-          const auto status =
-              openalex::StreamSnapshotRussianAuthorIdsFromDisk(
-                  local_files[index],
-                  [&](std::unordered_set<std::string>&& ids) -> Status {
-                    auto& bucket = russian_id_buckets[worker];
-                    bucket.insert(
-                        std::make_move_iterator(ids.begin()),
-                        std::make_move_iterator(ids.end()));
-                    return {};
-                  });
-
-          if (status) {
-            downloaded_files.fetch_add(1, std::memory_order_relaxed);
-          } else {
-            failed_files.fetch_add(1, std::memory_order_relaxed);
-            spdlog::error(
-                "Failed to parse Russian author IDs from {}: {}",
-                local_files[index].string(),
-                status.error().message);
-          }
-
-          completed_files.fetch_add(1, std::memory_order_relaxed);
-        }
-      });
+      workers.clear();
     }
 
-    workers.clear();
-  }
+    successful_files = downloaded_files.load();
+    skipped_files = failed_files.load();
 
-  successful_files = downloaded_files.load();
-  skipped_files = failed_files.load();
 
-  std::unordered_set<std::string> russian_author_ids;
+    for (auto& bucket : russian_id_buckets) {
+      russian_author_ids.merge(bucket);
+    }
 
-  for (auto& bucket : russian_id_buckets) {
-    russian_author_ids.merge(bucket);
-  }
+    spdlog::info(
+        "Russian author IDs collected: {}",
+        russian_author_ids.size());
 
-  spdlog::info(
-      "Russian author IDs collected: {}",
-      russian_author_ids.size());
-
-  if (failed_files.load() > 0) {
-    log_summary("failed", "russian_author_id_parse_failed");
-    
-    return MakeError(
-        Errc::kParse,
-        "Failed to parse {} snapshot files while collecting Russian authors",
-        failed_files.load());
+    if (failed_files.load() > 0) {
+      log_summary("failed", "russian_author_id_parse_failed");
+      
+      return MakeError(
+          Errc::kParse,
+          "Failed to parse {} snapshot files while collecting Russian authors",
+          failed_files.load());
+    }
   }
 
 
@@ -794,6 +796,7 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     auto imported = repository_.ReplaceGraphFromSnapshot(
         selection,
         local_files,
+        config_.filter_russian_authors,
         russian_author_ids,
         config_.snapshot_download_percent,
         GraphChiOptionsFrom(config_),
@@ -865,29 +868,10 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
           auto status = openalex::StreamSnapshotWorksFileFromDisk(
               local_files[index],
               [&](openalex::ParsedWork&& record) -> Status {
-                auto& author_ids = record.work.author_ids;
-
-                author_ids.erase(
-                    std::remove_if(
-                        author_ids.begin(),
-                        author_ids.end(),
-                        [&](const std::string& id) {
-                          return !russian_author_ids.contains(id);
-                        }),
-                    author_ids.end());
-
-                if (author_ids.empty()) {
+                if (config_.filter_russian_authors &&
+                    !openalex::FilterToRussianAuthors(record, russian_author_ids)) {
                   return {};
                 }
-
-                record.authors.erase(
-                    std::remove_if(
-                        record.authors.begin(),
-                        record.authors.end(),
-                        [&](const domain::Author& author) {
-                          return !russian_author_ids.contains(author.openalex_id);
-                        }),
-                    record.authors.end());
 
                 const std::string id = record.work.openalex_id;
 

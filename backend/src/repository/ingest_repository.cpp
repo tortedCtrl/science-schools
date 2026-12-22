@@ -405,6 +405,7 @@ private:
 Status StageSnapshotFilesFromDisk(
     soci::session& sql,
     std::span<const std::filesystem::path> local_files,
+    bool filter_russian_authors,
     const std::unordered_set<std::string>& russian_author_ids,
     std::size_t requested_workers,
     domain::SnapshotImportResult& result
@@ -500,8 +501,9 @@ Status StageSnapshotFilesFromDisk(
                     auto parsed =
                         openalex::StreamSnapshotWorksFileFromDisk(
                              local_files[index],
-    [&](openalex::ParsedWork&& record) -> Status {
-                                if (!openalex::FilterToRussianAuthors(
+                            [&](openalex::ParsedWork&& record) -> Status {
+                                if (filter_russian_authors &&
+                                    !openalex::FilterToRussianAuthors(
                                         record,
                                         russian_author_ids)) {
                                     return {};
@@ -986,6 +988,7 @@ Result<domain::SnapshotImportResult>
 IngestRepository::ReplaceGraphFromSnapshot(
     const openalex::SnapshotSelection& selection,
     std::span<const std::filesystem::path> local_files,
+    bool filter_russian_authors,
     const std::unordered_set<std::string>& russian_author_ids,
     double download_percent,
     const graph::GraphChiOptions& options,
@@ -1019,6 +1022,7 @@ IngestRepository::ReplaceGraphFromSnapshot(
     if (auto loaded = StageSnapshotFilesFromDisk(
           sql,
           local_files,
+          filter_russian_authors,
           russian_author_ids,
           workers,
           result

@@ -149,6 +149,8 @@ Result<Config> Config::Load() {
           snapshot.value(
               "storage_dir",
               "/var/lib/science-schools/snapshot");
+      
+      config.filter_russian_authors = snapshot.value("filter_russian_authors", true);
 
       if (config.snapshot_storage_dir.empty() ||
           !std::filesystem::path(config.snapshot_storage_dir).is_absolute()) {

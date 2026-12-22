@@ -50,6 +50,7 @@ class IngestRepository {
   Result<domain::SnapshotImportResult> ReplaceGraphFromSnapshot(
         const openalex::SnapshotSelection& selection,
         std::span<const std::filesystem::path> local_files,
+        bool filter_russian_authors,
         const std::unordered_set<std::string>& russian_author_ids,
         double download_percent,
         const graph::GraphChiOptions& options,

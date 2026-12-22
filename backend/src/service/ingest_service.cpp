@@ -782,7 +782,6 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     successful_files = downloaded_files.load();
     skipped_files = failed_files.load();
 
-
     for (auto& bucket : russian_id_buckets) {
       russian_author_ids.merge(bucket);
     }
@@ -793,7 +792,6 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
 
     if (failed_files.load() > 0) {
       log_summary("failed", "russian_author_id_parse_failed");
-      
       return MakeError(
           Errc::kParse,
           "Failed to parse {} snapshot files while collecting Russian authors",
@@ -812,6 +810,7 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
             {"event", "snapshot_graphchi_staging_started"},
             {"selected_files", local_files.size()},
             {"workers", worker_count},
+            {"filter_russian_authors", config_.filter_russian_authors},
             {"russian_authors", russian_author_ids.size()},
         }).dump());
 

@@ -173,7 +173,6 @@ Result<Config> Config::Load() {
         throw std::invalid_argument(
             "snapshot.mode must be download or archive");
       }
-
       if (config.snapshot_storage_dir.empty() ||
           !std::filesystem::path(config.snapshot_storage_dir).is_absolute()) {
         throw std::invalid_argument(

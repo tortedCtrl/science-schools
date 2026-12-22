@@ -24,7 +24,10 @@
 #include <utility>
 #include <vector>
 #include <unordered_set>
+#include <fstream>
+#include <iterator>
 
+#include "service/ingest_service.hpp"
 #include "common/error.hpp"
 #include "domain/models.hpp"
 #include "openalex/snapshot_reader.hpp"
@@ -89,6 +92,17 @@ class TestSchema {
   std::string connection_;
   std::string name_;
   soci::session admin_;
+};
+
+struct EmptySnapshotSource {
+  schools::Result<std::vector<Author>> LoadAuthors() {
+    return std::vector<Author>{};
+  }
+
+  schools::Result<std::vector<schools::domain::Work>> LoadWorks(
+      std::span<const Author>) {
+    return std::vector<schools::domain::Work>{};
+  }
 };
 
 struct Fixture {
@@ -372,48 +386,180 @@ TEST_CASE("GraphChi parallel snapshot import discards partial files and preserve
 TEST_CASE("GraphChi can start a third file while the first is still downloading",
           "[integration]") {
   Fixture fixture;
+
+  const auto directory =
+      std::filesystem::temp_directory_path() /
+      (fixture.schema.Name() + "_download_test");
+
+  const auto fixtures_dir = directory / "fixtures";
+  const auto storage_dir = directory / "snapshot";
+
+  REQUIRE(std::filesystem::create_directories(fixtures_dir));
+  REQUIRE(std::filesystem::create_directories(storage_dir));
+
+  const auto cleanup = [&directory](const std::filesystem::path*) {
+    std::error_code error{};
+    std::filesystem::remove_all(directory, error);
+  };
+
+  const std::unique_ptr<const std::filesystem::path, decltype(cleanup)>
+      owner{&directory, cleanup};
+
+  // Create actual gzip responses for the HTTP server.
+  const auto write_gzip = [](const std::filesystem::path& path,
+                             const std::string& data) {
+    auto* file = gzopen(path.c_str(), "wb");
+    REQUIRE(file != nullptr);
+
+    const int written = gzwrite(
+        file,
+        data.data(),
+        static_cast<unsigned int>(data.size()));
+
+    const int closed = gzclose(file);
+
+    REQUIRE(written == static_cast<int>(data.size()));
+    REQUIRE(closed == Z_OK);
+  };
+
+  const auto read_binary = [](const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+      return std::string{};
+    }
+
+    return std::string{
+        std::istreambuf_iterator<char>{input},
+        std::istreambuf_iterator<char>{}};
+  };
+
+  const auto first_file = fixtures_dir / "first.jsonl.gz";
+  const auto second_file = fixtures_dir / "second.jsonl.gz";
+  const auto last_file = fixtures_dir / "last.jsonl.gz";
+
+  write_gzip(
+      first_file,
+      R"json({"id":"W1","title":"Original","authorships":[{"author":{"id":"A1","display_name":"Alpha"}},{"author":{"id":"A2","display_name":"Beta"}}]})json");
+
+  write_gzip(
+      second_file,
+      R"json({"id":"W1","title":"Duplicate","authorships":[]})json"
+      "\n"
+      R"json({"id":"W2","authorships":[{"author":{"id":"A1","display_name":"Later name"}}]})json");
+
+  write_gzip(
+      last_file,
+      R"json({"id":"W3","authorships":[]})json");
+
+  const std::string first_body = read_binary(first_file);
+  const std::string second_body = read_binary(second_file);
+  const std::string last_body = read_binary(last_file);
+
+  REQUIRE_FALSE(first_body.empty());
+  REQUIRE_FALSE(second_body.empty());
+  REQUIRE_FALSE(last_body.empty());
+
+  std::promise<void> first_started;
   std::promise<void> last_started;
-  auto started = last_started.get_future().share();
-  std::atomic<bool> overlapped{};
+
+  const auto first_started_future = first_started.get_future().share();
+  const auto last_started_future = last_started.get_future().share();
+
+  std::atomic<bool> overlapped{false};
+
   httplib::Server server;
-  server.Get("/first", [&](const httplib::Request&, httplib::Response& response) {
-    overlapped = started.wait_for(std::chrono::seconds{5}) == std::future_status::ready;
-    response.set_content(
-        R"json({"id":"W1","title":"Original","authorships":[{"author":{"id":"A1","display_name":"Alpha"}},{"author":{"id":"A2"}}]})json",
-        "application/json");
-  });
-  server.Get("/second", [](const httplib::Request&, httplib::Response& response) {
-    response.set_content(
-        R"json({"id":"W1","title":"Duplicate","authorships":[]})json" "\n"
-        R"json({"id":"W2","authorships":[{"author":{"id":"A1","display_name":"Later name"}}]})json",
-        "application/json");
-  });
-  server.Get("/last", [&](const httplib::Request&, httplib::Response& response) {
-    last_started.set_value();
-    response.set_content(R"json({"id":"W3","authorships":[]})json", "application/json");
-  });
+
+  server.Get(
+      "/first",
+      [&](const httplib::Request&, httplib::Response& response) {
+        first_started.set_value();
+
+        const bool third_started =
+            last_started_future.wait_for(std::chrono::seconds{10}) ==
+            std::future_status::ready;
+
+        overlapped.store(third_started);
+
+        response.set_content(first_body, "application/gzip");
+      });
+
+  server.Get(
+      "/second",
+      [&](const httplib::Request&, httplib::Response& response) {
+        // Do not let the second request finish before the first has started.
+        if (first_started_future.wait_for(std::chrono::seconds{10}) !=
+            std::future_status::ready) {
+          response.status = 500;
+          return;
+        }
+
+        response.set_content(second_body, "application/gzip");
+      });
+
+  server.Get(
+      "/last",
+      [&](const httplib::Request&, httplib::Response& response) {
+        last_started.set_value();
+        response.set_content(last_body, "application/gzip");
+      });
+
   const int port = server.bind_to_any_port("127.0.0.1");
   REQUIRE(port > 0);
-  std::jthread listener{[&] { server.listen_after_bind(); }};
+
+  std::jthread listener{[&] {
+    server.listen_after_bind();
+  }};
+
   server.wait_until_ready();
-  const std::string base = "http://127.0.0.1:" + std::to_string(port);
+
+  const std::string base =
+      "http://127.0.0.1:" + std::to_string(port);
+
   const schools::openalex::SnapshotSelection selection{
       .release_date = "2026-10-14",
-      .files = {{.url = base + "/first"}, {.url = base + "/second"},
-                {.url = base + "/last"}},
+      .files = {
+          {.url = base + "/first"},
+          {.url = base + "/second"},
+          {.url = base + "/last"},
+      },
       .manifest_files = 3};
-  const std::vector<std::filesystem::path> local_files{
-      broken,
-      good,
-  };
-  const auto published = fixture.ingest.ReplaceGraphFromSnapshot(
-      selection, local_files, false, {} 1.0, {.threads = 1, .memory_mb = 32, .force_disk = true}, 2);
+
+  schools::Config config{};
+  config.ingestion_source = schools::IngestionSource::kSnapshot;
+  config.ingest_concurrency = 2;
+  config.snapshot_storage_dir = storage_dir.string();
+  config.snapshot_download_percent = 1.0;
+  config.filter_russian_authors = false;
+
+  config.algorithms.graphchi = true;
+  config.algorithms.leiden = false;
+  config.algorithms.bigclam = false;
+
+  config.pipeline_parallelism = 1;
+  config.graphchi_memory_mb = 32;
+
+  EmptySnapshotSource source;
+
+  schools::service::IngestService service{
+      config,
+      fixture.ingest,
+      fixture.communities,
+      fixture.graph,
+      source};
+
+  const auto published = service.RunSnapshot(selection);
+
   server.stop();
+
   RequireSuccess(published);
+
   CHECK(overlapped.load());
-  CHECK(published->graph.edges == 3);
+
+  CHECK(published->edges == 3);
+
   const auto graph = fixture.graph.GetGraph("graphchi");
   RequireSuccess(graph);
+
   REQUIRE(graph->nodes.size() == 2);
   CHECK(graph->nodes.front().name == "Alpha");
 }

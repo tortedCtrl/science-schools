@@ -426,6 +426,8 @@ TEST_CASE("snapshot archive resolver recursively reads every updated-date direct
   old_file << "old";
   std::ofstream new_file{new_dir / "part_0000.gz", std::ios::binary};
   new_file << "new";
+  std::ofstream deleted_file{root / "deleted_ids.csv.gz", std::ios::binary};
+  deleted_file << "work_id,deleted_date";
 
   const auto result =
       schools::openalex::ResolveSnapshotArchiveFiles(root, "", 100.0);

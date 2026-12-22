@@ -169,7 +169,17 @@ Result<SnapshotSelection> ResolveSnapshotArchiveFiles(
     }
     if (entry.is_regular_file(ec) && !ec &&
         entry.path().extension() == ".gz") {
-      paths.push_back(entry.path());
+      const std::string stem = entry.path().stem().string();
+      bool numeric_name = !stem.empty();
+      for (const char ch : stem) {
+        if (ch < '0' || ch > '9') {
+          numeric_name = false;
+          break;
+        }
+      }
+      if (numeric_name || stem.starts_with("part_")) {
+        paths.push_back(entry.path());
+      }
     }
   }
   if (ec) {

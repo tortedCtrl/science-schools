@@ -8,6 +8,7 @@ from export_openalex_russian import (
     build_query,
     finish_part,
     get_or_start_job,
+    make_job_config,
     open_part,
     retain_russian_authorships,
     validate_release_id,
@@ -26,6 +27,25 @@ class ExportOpenAlexRussianTests(unittest.TestCase):
 
     def test_sandbox_limit_is_one_tib(self):
         self.assertEqual(SANDBOX_MONTHLY_QUERY_LIMIT, 1_099_511_627_776)
+
+    def test_dry_run_omits_maximum_bytes_billed(self):
+        class FakeBigQuery:
+            class ScalarQueryParameter:
+                def __init__(self, *args):
+                    self.args = args
+
+            class QueryJobConfig:
+                def __init__(self, **kwargs):
+                    self.__dict__.update(kwargs)
+
+        dry_run_config = make_job_config(FakeBigQuery, dry_run=True)
+        export_config = make_job_config(FakeBigQuery)
+
+        self.assertFalse(hasattr(dry_run_config, "maximum_bytes_billed"))
+        self.assertEqual(
+            export_config.maximum_bytes_billed,
+            SANDBOX_MONTHLY_QUERY_LIMIT,
+        )
 
     def test_expired_checkpoint_does_not_rerun_full_scan(self):
         class MissingJob(Exception):

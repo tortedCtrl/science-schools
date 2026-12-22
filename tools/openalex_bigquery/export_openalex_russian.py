@@ -18,7 +18,7 @@ from typing import Any
 
 TABLE_ID = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}$")
 RELEASE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-DEFAULT_SOURCE_TABLE = "bigquery-public-data.openalex.works"
+DEFAULT_SOURCE_TABLE = "subugoe-collaborative.openalex.works"
 SANDBOX_MONTHLY_QUERY_LIMIT = 1 << 40
 ROWS_PER_FILE = 100_000
 QUERY_VERSION = 1
@@ -120,16 +120,16 @@ def load_bigquery():
 
 
 def make_job_config(bigquery, *, dry_run: bool = False):
-    return bigquery.QueryJobConfig(
+    job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ScalarQueryParameter("country_code", "STRING", "RU")
         ],
         dry_run=dry_run,
-        maximum_bytes_billed=(
-            None if dry_run else SANDBOX_MONTHLY_QUERY_LIMIT
-        ),
         use_query_cache=False,
     )
+    if not dry_run:
+        job_config.maximum_bytes_billed = SANDBOX_MONTHLY_QUERY_LIMIT
+    return job_config
 
 
 def estimate(args: argparse.Namespace) -> int:

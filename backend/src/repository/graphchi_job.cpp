@@ -83,7 +83,8 @@ Result<std::size_t> ExportVertexMapping(
 
 Result<domain::IngestResult> ExportGraphChiInput(
     soci::session& sql, const std::filesystem::path& edges_path,
-    const std::filesystem::path& author_ids_path) {
+    const std::filesystem::path& author_ids_path,
+    bool snapshot_staging = false) {
   domain::IngestResult result{};
   std::ofstream edges{edges_path};
   if (!edges) {
@@ -92,7 +93,10 @@ Result<domain::IngestResult> ExportGraphChiInput(
   if (author_ids_path.empty()) {
     // Snapshot authors are connected and numbered consecutively from zero.
     std::int64_t count{};
-    sql << "SELECT COUNT(*) FROM authors", soci::into(count);
+    sql << (snapshot_staging
+                ? "SELECT COUNT(*) FROM snapshot_import_authors"
+                : "SELECT COUNT(*) FROM authors"),
+        soci::into(count);
     result.authors = static_cast<std::size_t>(count);
   } else {
     auto count = ExportVertexMapping(sql, author_ids_path);
@@ -111,9 +115,12 @@ Result<domain::IngestResult> ExportGraphChiInput(
   const std::string author_join = author_ids_path.empty()
       ? ""
       : " JOIN graphchi_vertex_ids author ON author.id = link.author_id";
+  const std::string link_table = snapshot_staging
+      ? "snapshot_import_author_to_article"
+      : "author_to_article";
   sql << "DECLARE graphchi_edges NO SCROLL CURSOR FOR SELECT " + author_vertex +
              ", DENSE_RANK() OVER (ORDER BY link.article_id) - 1 + :article_offset "
-             "FROM author_to_article link" + author_join +
+             "FROM " + link_table + " link" + author_join +
              " ORDER BY link.article_id, link.author_id",
       soci::use(article_offset);
   while (true) {
@@ -248,6 +255,59 @@ Result<std::int64_t> SaveGraphChiResults(
   return run_id;
 }
 
+Status SaveSnapshotGraphChiLabels(soci::session& sql,
+                                  const std::filesystem::path& labels_path,
+                                  std::size_t author_count,
+                                  std::size_t vertex_count) {
+  sql << "TRUNCATE snapshot_import_graphchi_labels";
+  if (author_count == 0) {
+    return {};
+  }
+
+  std::ifstream labels{labels_path, std::ios::binary};
+  std::error_code error;
+  const auto bytes = std::filesystem::file_size(labels_path, error);
+  if (error || bytes != vertex_count * sizeof(std::uint32_t) || !labels) {
+    return MakeError(Errc::kParse,
+                     "cannot read GraphChi snapshot labels");
+  }
+
+  std::vector<std::int32_t> author_ids;
+  std::vector<std::int32_t> community_ids;
+  author_ids.reserve(kBulkChunkSize);
+  community_ids.reserve(kBulkChunkSize);
+  const auto insert_batch = [&]() {
+    soci::statement statement =
+        (sql.prepare << "INSERT INTO snapshot_import_graphchi_labels "
+                        "(author_id, community_id) "
+                        "VALUES (:author_id, :community_id)",
+         soci::use(author_ids), soci::use(community_ids));
+    statement.execute(true);
+    author_ids.clear();
+    community_ids.clear();
+  };
+
+  for (std::size_t index = 0; index < author_count; ++index) {
+    std::uint32_t label{};
+    if (!labels.read(reinterpret_cast<char*>(&label), sizeof(label)) ||
+        label >= vertex_count ||
+        label > static_cast<std::uint32_t>(
+                    std::numeric_limits<std::int32_t>::max())) {
+      return MakeError(Errc::kParse,
+                       "invalid GraphChi snapshot label at index {}", index);
+    }
+    author_ids.push_back(static_cast<std::int32_t>(index));
+    community_ids.push_back(static_cast<std::int32_t>(label));
+    if (author_ids.size() == kBulkChunkSize) {
+      insert_batch();
+    }
+  }
+  if (!author_ids.empty()) {
+    insert_batch();
+  }
+  return {};
+}
+
 }  // namespace
 
 Result<domain::IngestResult> RunGraphChiJob(
@@ -297,6 +357,50 @@ Result<domain::IngestResult> RunGraphChiJob(
          "WHERE run_id = :run_id",
       soci::use(*saved), soci::into(count);
   result->communities = static_cast<std::size_t>(count);
+  return result;
+}
+
+Result<domain::IngestResult> RunSnapshotGraphChiCheckpoint(
+    soci::session& sql, const graph::GraphChiOptions& options) {
+  std::random_device random{};
+  std::mt19937_64 generator{random()};
+  const auto temp = std::filesystem::temp_directory_path();
+  std::filesystem::path path{};
+  bool created{false};
+  for (int attempt = 0; attempt < 16 && !created; ++attempt) {
+    path = temp / ("science-schools-graphchi-" + std::to_string(generator()));
+    created = std::filesystem::create_directory(path);
+  }
+  if (!created) {
+    return MakeError(Errc::kInternal, "cannot create GraphChi work directory");
+  }
+  const GraphChiDirectory directory{std::move(path)};
+  const auto edges = directory.path / "edges.tsv";
+  auto result = ExportGraphChiInput(sql, edges, {}, true);
+  if (!result) {
+    return std::unexpected(result.error());
+  }
+  spdlog::info(
+      "Starting GraphChi LPA on {} author–article links with {} threads and {} MiB memory "
+      "budget",
+      result->edges, options.threads, options.memory_mb);
+  if (result->edges != 0) {
+    auto ran = graph::GraphChiWrapper::Run(edges, options);
+    if (!ran) {
+      return std::unexpected(ran.error());
+    }
+  }
+  if (auto saved = SaveSnapshotGraphChiLabels(
+          sql, directory.path / "edges.tsv.labels", result->authors,
+          result->authors + result->articles);
+      !saved) {
+    return std::unexpected(saved.error());
+  }
+  std::int64_t communities{};
+  sql << "SELECT COUNT(DISTINCT community_id) "
+         "FROM snapshot_import_graphchi_labels",
+      soci::into(communities);
+  result->communities = static_cast<std::size_t>(communities);
   return result;
 }
 

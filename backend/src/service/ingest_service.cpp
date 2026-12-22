@@ -713,6 +713,49 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
       "Snapshot files ready: {}",
       local_files.size());
 
+  if (config_.algorithms.GraphChiOnly()) {
+    spdlog::info(
+        "{}",
+        nlohmann::json({
+            {"event", "snapshot_graphchi_staging_started"},
+            {"selected_files", local_files.size()},
+            {"workers", worker_count},
+            {"filter_russian_authors", config_.filter_russian_authors},
+        }).dump());
+
+    auto imported = repository_.ReplaceGraphFromSnapshot(
+        selection,
+        local_files,
+        config_.filter_russian_authors,
+        {},
+        config_.snapshot_download_percent,
+        GraphChiOptionsFrom(config_),
+        worker_count
+    );
+
+    if (!imported) {
+      log_summary("failed", "snapshot_import_failed");
+      return std::unexpected(imported.error());
+    }
+
+    successful_files = imported->successful_files;
+    skipped_files = imported->skipped_files;
+
+    imported_works_count = imported->graph.works;
+    imported_authors_count = imported->imported_authors;
+    graph_authors = imported->graph.authors;
+    edge_count = imported->graph.edges;
+
+    log_summary(
+        skipped_files == 0 &&
+        selection.files.size() == selection.manifest_files
+            ? "success"
+            : "partial",
+        ""
+    );
+
+    return imported->graph;
+  }
 
   // Counters for subsequent parsing phases.
   std::atomic<std::size_t> next_file{0};
@@ -799,54 +842,6 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     }
   }
 
-
-  // PHASE 3: GraphChi-only streaming import.
-  // Russian author IDs have already been collected.
-
-  if (config_.algorithms.GraphChiOnly()) {
-    spdlog::info(
-        "{}",
-        nlohmann::json({
-            {"event", "snapshot_graphchi_staging_started"},
-            {"selected_files", local_files.size()},
-            {"workers", worker_count},
-            {"filter_russian_authors", config_.filter_russian_authors},
-            {"russian_authors", russian_author_ids.size()},
-        }).dump());
-
-    auto imported = repository_.ReplaceGraphFromSnapshot(
-        selection,
-        local_files,
-        config_.filter_russian_authors,
-        russian_author_ids,
-        config_.snapshot_download_percent,
-        GraphChiOptionsFrom(config_),
-        worker_count
-    );
-
-    if (!imported) {
-      log_summary("failed", "snapshot_import_failed");
-      return std::unexpected(imported.error());
-    }
-
-    successful_files = imported->successful_files;
-    skipped_files = imported->skipped_files;
-
-    imported_works_count = imported->graph.works;
-    imported_authors_count = imported->imported_authors;
-    graph_authors = imported->graph.authors;
-    edge_count = imported->graph.edges;
-
-    log_summary(
-        skipped_files == 0 &&
-        selection.files.size() == selection.manifest_files
-            ? "success"
-            : "partial",
-        ""
-    );
-
-    return imported->graph;
-  }
 
   // Non-GraphChi-only modes continue with the existing
   // local parsing, Russian filtering and PrepareGraph().

@@ -381,6 +381,16 @@ TEST_CASE("GraphChi parallel snapshot import discards partial files and preserve
   CHECK(missing->leiden);
   CHECK(missing->bigclam);
   CHECK_FALSE(missing->graphchi);
+
+  const auto resumed = fixture.ingest.ReplaceGraphFromSnapshot(
+      selection, published_files, false, russian_author_ids, 1.0,
+      {.threads = 1, .memory_mb = 32, .force_disk = true}, 2);
+  RequireSuccess(resumed);
+  CHECK(resumed->graph.authors == published->graph.authors);
+  CHECK(resumed->graph.works == published->graph.works);
+  CHECK(resumed->graph.edges == published->graph.edges);
+  CHECK(resumed->graph.communities == published->graph.communities);
+  CHECK(fixture.Count("clustering_runs") == 1);
 }
 
 TEST_CASE("GraphChi can start a third file while the first is still downloading",

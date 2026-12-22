@@ -299,16 +299,10 @@ Status StageSnapshotBatch(
                 item,
                 ordinal
             FROM jsonb_array_elements(CAST(:batch AS jsonb))
-                 WITH ORDINALITY AS records(item, ordinal)
+                WITH ORDINALITY AS records(item, ordinal)
             ORDER BY item->>'id', ordinal
         ) first_occurrences
         ORDER BY ordinal
-        ON CONFLICT (work_id) DO UPDATE
-        SET
-            work = EXCLUDED.work,
-            file_index = EXCLUDED.file_index,
-            position = EXCLUDED.position
-        WHERE EXCLUDED.file_index < snapshot_works.file_index
     )sql",
     soci::use(file_index, "file_index"),
     soci::use(batch, "batch");
@@ -437,6 +431,8 @@ Status StageSnapshotFilesFromDisk(
 
     std::mutex error_mutex;
     std::optional<Error> first_error;
+    std::mutex failed_indices_mutex;
+    std::vector<std::size_t> failed_file_indices;
 
     const auto record_error = [&](Error error) {
         {
@@ -454,6 +450,20 @@ Status StageSnapshotFilesFromDisk(
         local_files.size() / 10,
         std::size_t{1}
     );
+    const auto report_completed_file = [&] {
+      const auto completed =
+          completed_files.fetch_add(
+              1,
+              std::memory_order_relaxed) + 1;
+
+      if (completed % log_interval == 0 ||
+          completed == local_files.size()) {
+          spdlog::info(
+              "Snapshot parsing progress: {} of {} files",
+              completed,
+              local_files.size());
+      }
+  };
 
     std::vector<std::jthread> workers;
     workers.reserve(worker_count);
@@ -532,14 +542,35 @@ Status StageSnapshotFilesFromDisk(
                         );
 
                     if (!parsed) {
-                        failed_files.fetch_add(
-                            1,
-                            std::memory_order_relaxed
-                        );
+                      const auto& error = parsed.error();
 
-                        record_error(parsed.error());
-                        break;
-                    }
+                      if (error.code == Errc::kParse ||
+                          error.code == Errc::kNetwork) {
+                          failed_files.fetch_add(
+                              1,
+                              std::memory_order_relaxed);
+
+                          {
+                              std::lock_guard lock{failed_indices_mutex};
+                              failed_file_indices.push_back(index);
+                          }
+
+                          spdlog::warn(
+                              "Snapshot file skipped after parsing failed: {} ({})",
+                              local_files[index].string(),
+                              error.message);
+
+                          report_completed_file();
+                          continue;
+                      }
+
+                      failed_files.fetch_add(
+                          1,
+                          std::memory_order_relaxed);
+
+                      record_error(error);
+                      break;
+                  }
 
                     if (auto status = flush(); !status) {
                         failed_files.fetch_add(
@@ -551,20 +582,7 @@ Status StageSnapshotFilesFromDisk(
                         break;
                     }
 
-                    const auto completed =
-                        completed_files.fetch_add(
-                            1,
-                            std::memory_order_relaxed
-                        ) + 1;
-
-                    if (completed % log_interval == 0 ||
-                        completed == local_files.size()) {
-                        spdlog::info(
-                            "Snapshot parsing progress: {} of {} files",
-                            completed,
-                            local_files.size()
-                        );
-                    }
+                    report_completed_file();
                 }
             } catch (const std::exception& error) {
                 failed_files.fetch_add(
@@ -634,8 +652,50 @@ Status StageSnapshotFilesFromDisk(
         return std::unexpected(std::move(*first_error));
     }
 
-    result.successful_files = local_files.size();
-    result.skipped_files = 0;
+    // Remove partially staged records belonging to failed files.
+if (!failed_file_indices.empty()) {
+    sql << R"sql(
+        CREATE INDEX snapshot_works_file_index_idx
+        ON snapshot_works(file_index)
+    )sql";
+}
+
+for (const auto index : failed_file_indices) {
+    const auto file_index = static_cast<std::int64_t>(index);
+
+    sql << R"sql(
+        DELETE FROM snapshot_works
+        WHERE file_index = :file_index
+    )sql",
+    soci::use(file_index, "file_index");
+}
+
+// Keep the earliest occurrence of every work.
+// Manifest order first, then position within the file.
+  sql << R"sql(
+      WITH ranked AS (
+          SELECT
+              position,
+              ROW_NUMBER() OVER (
+                  PARTITION BY work_id
+                  ORDER BY file_index, position
+              ) AS duplicate_rank
+          FROM snapshot_works
+      )
+      DELETE FROM snapshot_works AS target
+      USING ranked
+      WHERE target.position = ranked.position
+        AND ranked.duplicate_rank > 1
+  )sql";
+
+  // Restore uniqueness for downstream queries.
+  sql << R"sql(
+      CREATE UNIQUE INDEX snapshot_works_work_id_idx
+      ON snapshot_works(work_id)
+  )sql";
+
+    result.skipped_files = failed_file_indices.size();
+    result.successful_files = local_files.size() - result.skipped_files;
 
     spdlog::info(
         "Snapshot staging completed: {} files",
@@ -1004,12 +1064,12 @@ IngestRepository::ReplaceGraphFromSnapshot(
     soci::transaction transaction{sql};
     sql << R"sql(
         CREATE TEMP TABLE snapshot_works (
-          work_id varchar(64) PRIMARY KEY,
-          file_index bigint NOT NULL,
-          position bigint GENERATED BY DEFAULT AS IDENTITY,
-          work jsonb NOT NULL
+            position bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            work_id varchar(64) NOT NULL,
+            file_index bigint NOT NULL,
+            work jsonb NOT NULL
         ) ON COMMIT DROP
-        )sql";
+    )sql";
 
     domain::SnapshotImportResult result{};
     if (local_files.size() != selection.files.size()) {

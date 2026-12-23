@@ -46,8 +46,8 @@ anyany_method_n(ListClusterMetadataMethod, ListClusterMetadata,
 anyany_method_n(
     ListClustersByTopicMethod, ListClustersByTopic,
     (&self, std::string_view algorithm,
-     std::string_view topic_id) requires(self.ListClustersByTopic(algorithm,
-                                                                  topic_id))
+     std::string_view topic_id, const domain::ClusterTopicFilters& filters)
+        requires(self.ListClustersByTopic(algorithm, topic_id, filters))
         ->Result<std::vector<domain::ClusterByTopic>>);
 anyany_method_n(
     GetClusterContentMethod, GetClusterContent,

@@ -632,29 +632,23 @@ TEST_CASE("GraphChi-only database ingest skips in-memory graph reads and other a
   CHECK_FALSE(fixture.repository.graphchi_options.force_disk);
 }
 
-TEST_CASE("GraphChi-only snapshot uses the streaming import") {
+TEST_CASE("GraphChi-only snapshot publishes authorship links") {
+  const LocalSnapshotFile file{
+      R"json({"id":"W1","title":"Shared work","publication_year":2025,"authorships":[{"author":{"id":"A1","display_name":"Anna"}},{"author":{"id":"A2","display_name":"Boris"}},{"author":{"id":"A3","display_name":"Clara"}}],"topics":[{"id":"T1","display_name":"Vision","score":0.8}]})json"};
+  schools::openalex::SnapshotSelection selection{};
+  selection.release_date = "2026-10-14";
+  selection.files.push_back({.url = file.Url(), .content_length = 1});
+  selection.manifest_files = 1;
+
   Fixture fixture;
   fixture.config.algorithms = {false, false, true};
-  fixture.config.ingestion_source = schools::IngestionSource::kSnapshot;
-  fixture.config.ingest_concurrency = 16;
-  fixture.config.snapshot_download_percent = 15.0;
-  fixture.repository.streamed_snapshot = schools::domain::SnapshotImportResult{
-      .graph = {.authors = 3, .works = 2, .edges = 3},
-      .successful_files = 2, .imported_authors = 3};
-  const schools::openalex::SnapshotSelection selection{
-      .release_date = "2026-10-14", .files = {{.url = "first"}, {.url = "second"}},
-      .manifest_files = 2};
+  fixture.config.snapshot_download_percent = 0.1;
   auto service = fixture.Service();
-
-  const auto result = service.RunSnapshot(selection);
-
+  auto result = service.RunSnapshot(selection);
   REQUIRE(result.has_value());
-  CHECK(result->works == 2);
-  CHECK(fixture.calls == std::vector<std::string>{"stream_snapshot"});
-  CHECK(fixture.repository.release_date == selection.release_date);
-  CHECK(fixture.repository.download_percent == 15.0);
-  CHECK(fixture.repository.graphchi_options.force_disk);
-  CHECK(fixture.repository.workers == 2);
+  CHECK(fixture.calls == std::vector<std::string>{"publish_snapshot"});
+  CHECK(fixture.repository.links.size() == 3);
+  CHECK(fixture.repository.edges.empty());
 }
 
 TEST_CASE("snapshot reuse runs only the missing algorithm") {

@@ -20,12 +20,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(
-    SOCI 4.1
-    COMPONENTS Core PostgreSQL
-    CONFIG REQUIRED
-)
-
 find_package(CURL REQUIRED)
 find_package(fmt CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)

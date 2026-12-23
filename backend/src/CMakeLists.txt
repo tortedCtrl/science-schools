@@ -17,10 +17,8 @@ target_sources(
     openalex/snapshot_reader.cpp
     repository/author_repository.cpp
     repository/community_repository.cpp
-    repository/community_write.cpp
     repository/database.cpp
     repository/graph_repository.cpp
-    repository/graphchi_job.cpp
     repository/ingest_repository.cpp
     repository/schema.cpp
     service/ingest_service.cpp
@@ -40,15 +38,14 @@ target_link_libraries(
     backend_core
     PUBLIC
         fmt::fmt
+        nlohmann_json::nlohmann_json
         spdlog::spdlog
-        SOCI::SOCI
         httplib::httplib
         anyanylib
 
     PRIVATE
         CURL::libcurl
         ZLIB::ZLIB
-        nlohmann_json::nlohmann_json
         gve_leiden
         snap_bigclam_bridge
 )

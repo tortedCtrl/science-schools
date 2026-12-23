@@ -1,10 +1,3 @@
-add_executable(postgres_repository_tests postgres_repository_tests.cpp)
-target_link_libraries(postgres_repository_tests PRIVATE
-    backend_core
-    Catch2::Catch2WithMain
-    ZLIB::ZLIB
-)
-catch_discover_tests(postgres_repository_tests
-    TEST_PREFIX "postgres: "
-    PROPERTIES LABELS "integration"
-)
+add_test(NAME neo4j_smoke COMMAND backend_server --test-neo4j)
+set_tests_properties(neo4j_smoke PROPERTIES LABELS "integration"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")

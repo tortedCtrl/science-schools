@@ -47,20 +47,14 @@ RUN --mount=type=cache,target=/root/.ccache \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja \
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-        -DSTATIC_RUNTIME=ON \
+        -DSTATIC_RUNTIME=ON -DBUILD_TESTING=OFF \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
     && cmake --build build \
     && find /usr/local /usr -name 'libgomp.so.1' -exec cp {} /tmp/libgomp.so.1 \; -quit
 
-RUN mkdir -p /var/lib/science-schools/snapshot \
-    && chown -R 65532:65532 /var/lib/science-schools
 # Образ для исполнения
 FROM gcr.io/distroless/cc-debian12 AS runtime
-
-COPY --from=builder --chown=65532:65532 \
-    /var/lib/science-schools \
-    /var/lib/science-schools
 
 COPY --from=builder /tmp/libgomp.so.1 /usr/lib/x86_64-linux-gnu/
 COPY --from=builder /opt/snap/examples/bigclam/bigclam /usr/local/bin/bigclam

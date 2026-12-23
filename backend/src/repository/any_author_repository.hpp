@@ -3,71 +3,55 @@
 #include <anyany/anyany.hpp>
 #include <anyany/anyany_macro.hpp>
 #include <cstdint>
-#include <span>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 #include "common/error.hpp"
-#include "domain/db/community_topic.hpp"
-#include "domain/db/membership.hpp"
-#include "domain/dto/cluster_by_topic.hpp"
-#include "domain/dto/cluster_content.hpp"
-#include "domain/dto/cluster_metadata.hpp"
-#include "domain/dto/community_summary.hpp"
-#include "domain/dto/topic_info.hpp"
+#include "domain/dto/author_card.hpp"
+#include "domain/dto/author_by_topic.hpp"
+#include "domain/dto/author_summary.hpp"
 
 namespace schools::repository {
 
 // AnyAny generates CRTP plugins with public constructors.
 // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
-anyany_method_n(SaveLeidenResultsMethod, SaveLeidenResults,
-                (&self, std::span<const domain::Membership> memberships,
-                 std::span<const domain::CommunityTopic>
-                     topics) requires(self.SaveLeidenResults(memberships,
-                                                             topics))
-                    ->Result<std::int64_t>);
-anyany_method_n(ListCommunitiesMethod, ListCommunities,
-                (&self, std::string_view algorithm) requires(
-                    self.ListCommunities(algorithm))
-                    ->Result<std::vector<domain::CommunitySummary>>);
+anyany_method_n(SearchAuthorsMethod, SearchAuthors,
+                (&self,
+                 std::string_view query) requires(self.SearchAuthors(query))
+                    ->Result<std::vector<domain::AuthorSummary>>);
+anyany_method_n(ListAuthorsMethod, ListAuthors,
+                (&self) requires(self.ListAuthors())
+                    ->Result<std::vector<domain::AuthorSummary>>);
 anyany_method_n(
-    ListCommunityTopicsMethod, ListCommunityTopics,
-    (&self, std::string_view algorithm,
-     std::int32_t community_id) requires(self.ListCommunityTopics(algorithm,
-                                                                  community_id))
-        ->Result<std::vector<domain::CommunityTopic>>);
-anyany_method_n(ListAllTopicsMethod, ListAllTopics,
-                (&self) requires(self.ListAllTopics())
-                    ->Result<std::vector<domain::TopicInfo>>);
-anyany_method_n(ListClusterMetadataMethod, ListClusterMetadata,
-                (&self, std::string_view algorithm) requires(
-                    self.ListClusterMetadata(algorithm))
-                    ->Result<std::vector<domain::ClusterMetadata>>);
-anyany_method_n(
-    ListClustersByTopicMethod, ListClustersByTopic,
-    (&self, std::string_view algorithm,
-     std::string_view topic_id, const domain::ClusterTopicFilters& filters)
-        requires(self.ListClustersByTopic(algorithm, topic_id, filters))
-        ->Result<std::vector<domain::ClusterByTopic>>);
-anyany_method_n(
-    GetClusterContentMethod, GetClusterContent,
-    (&self, std::string_view algorithm,
-     std::int32_t community_id) requires(self.GetClusterContent(algorithm,
-                                                                community_id))
-        ->Result<domain::ClusterContent>);
-anyany_method_n(SaveBigclamResultsMethod, SaveBigClamResults,
-                (&self, std::span<const domain::Membership> memberships,
-                 std::span<const domain::CommunityTopic>
-                     topics) requires(self.SaveBigClamResults(memberships,
-                                                              topics))
-                    ->Result<std::int64_t>);
+    ListAuthorsByTopicMethod, ListAuthorsByTopic,
+    (&self,
+     std::string_view topic_id,
+     std::string_view organization,
+     std::string_view author_name,
+     std::int32_t min_articles,
+     std::int32_t limit,
+     std::int32_t offset,
+     std::int32_t year_from,
+     std::int32_t year_to,
+     double min_score,
+     std::int32_t min_collaborators,
+     std::string_view sort)
+        requires(self.ListAuthorsByTopic(
+            topic_id, organization, author_name, min_articles, limit, offset,
+            year_from, year_to, min_score, min_collaborators, sort))
+            ->Result<std::vector<domain::AuthorByTopic>>);
+anyany_method_n(GetAuthorCardMethod, GetAuthorCard,
+                (&self,
+                 std::int32_t author_id) requires(self.GetAuthorCard(author_id))
+                    ->Result<std::optional<domain::AuthorCard>>);
 
 // NOLINTEND(bugprone-crtp-constructor-accessibility)
 
-using AnyCommunityRepository =
-    aa::any_with<SaveLeidenResultsMethod, ListCommunitiesMethod,
-                 ListCommunityTopicsMethod, ListAllTopicsMethod,
-                 ListClusterMetadataMethod, ListClustersByTopicMethod,
-                 GetClusterContentMethod, SaveBigclamResultsMethod>;
+using AnyAuthorRepository =
+    aa::any_with<SearchAuthorsMethod,
+                 ListAuthorsMethod,
+                 ListAuthorsByTopicMethod,
+                 GetAuthorCardMethod>;
 
 }  // namespace schools::repository

@@ -22,9 +22,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <iterator>
-#include <filesystem>
-#include <system_error>
 
 #include "common/scoped_timer.hpp"
 #include "graph_engine/bigclam_wrapper.hpp"
@@ -211,203 +208,6 @@ struct PreparedGraph {
     return edges;
   }
 };
-
-Result<std::vector<std::filesystem::path>> EnsureSnapshotFiles(
-    const openalex::SnapshotSelection& selection,
-    const std::filesystem::path& storage_root,
-    std::size_t requested_workers) {
-
-    if (selection.files.empty()) {
-        return MakeError(
-            Errc::kInvalidArgument,
-            "snapshot selection contains no files");
-    }
-
-    const auto snapshot_dir =
-        storage_root / selection.release_date;
-
-    std::error_code ec;
-
-    std::filesystem::create_directories(snapshot_dir, ec);
-
-    if (ec) {
-        return MakeError(
-            Errc::kInternal,
-            "Cannot create snapshot directory: {}",
-            ec.message());
-    }
-
-    const auto worker_count = std::min(
-        std::max(requested_workers, std::size_t{1}),
-        selection.files.size());
-
-    std::vector<std::filesystem::path> local_files(
-        selection.files.size());
-
-    std::vector<std::string> failure_reasons(
-        selection.files.size());
-
-    std::atomic<std::size_t> next_file{0};
-    std::atomic<std::size_t> completed_files{0};
-    std::atomic<std::size_t> ready_files{0};
-    std::atomic<std::size_t> failed_files{0};
-
-    const auto log_interval =
-        std::max(selection.files.size() / 10, std::size_t{1});
-
-    spdlog::info(
-        "{}",
-        nlohmann::json({
-            {"event", "snapshot_storage_started"},
-            {"selected_files", selection.files.size()},
-            {"workers", worker_count},
-            {"expected_bytes", selection.selected_bytes},
-            {"directory", snapshot_dir.string()},
-        }).dump());
-
-    {
-        std::vector<std::jthread> workers;
-        workers.reserve(worker_count);
-
-        for (std::size_t worker = 0;
-             worker < worker_count;
-             ++worker) {
-
-            workers.emplace_back([&] {
-                while (true) {
-                    const auto index =
-                        next_file.fetch_add(1, std::memory_order_relaxed);
-
-                    if (index >= selection.files.size()) {
-                        return;
-                    }
-
-                    const auto& source = selection.files[index];
-
-                    const auto destination =
-                        snapshot_dir /
-                        (std::to_string(index) + ".gz");
-
-                    bool ready = false;
-                    std::string failure_reason;
-
-                    try {
-                        Status status = MakeError(
-                            Errc::kNetwork,
-                            "Snapshot download was not attempted");
-
-                        for (int attempt = 1; attempt <= 3; ++attempt) {
-                            status =
-                                openalex::DownloadSnapshotFileToDisk(
-                                    source.url,
-                                    destination);
-
-                            if (status) {
-                                ready = true;
-                                break;
-                            }
-
-                            failure_reason = status.error().message;
-
-                            // Remove incomplete destination and stale .part
-                            // before retrying.
-                            std::error_code ignored;
-                            std::filesystem::remove(
-                                destination, ignored);
-
-                            auto temporary = destination;
-                            temporary += ".part";
-
-                            ignored.clear();
-                            std::filesystem::remove(
-                                temporary, ignored);
-                        }
-                    } catch (const std::exception& error) {
-                        failure_reason = error.what();
-                    }
-
-                    if (ready) {
-                        local_files[index] = destination;
-
-                        ready_files.fetch_add(
-                            1, std::memory_order_relaxed);
-                    } else {
-                        failure_reasons[index] = failure_reason;
-
-                        failed_files.fetch_add(
-                            1, std::memory_order_relaxed);
-
-                        spdlog::warn(
-                            "Snapshot file unavailable: {} ({})",
-                            source.url,
-                            failure_reason);
-                    }
-
-                    const auto completed =
-                        completed_files.fetch_add(
-                            1, std::memory_order_relaxed) + 1;
-
-                    if (completed % log_interval == 0 ||
-                        completed == selection.files.size()) {
-
-                        spdlog::info(
-                            "{}",
-                            nlohmann::json({
-                                {"event", "snapshot_storage_progress"},
-                                {"completed_files", completed},
-                                {"selected_files", selection.files.size()},
-                                {"ready_files",
-                                 ready_files.load(
-                                     std::memory_order_relaxed)},
-                                {"failed_files",
-                                 failed_files.load(
-                                     std::memory_order_relaxed)},
-                            }).dump());
-                    }
-                }
-            });
-        }
-
-        // jthread destructors join all workers.
-        workers.clear();
-    }
-
-    const auto failed =
-        failed_files.load(std::memory_order_relaxed);
-
-    const auto ready =
-        ready_files.load(std::memory_order_relaxed);
-
-    spdlog::info(
-        "{}",
-        nlohmann::json({
-            {"event", "snapshot_storage_finished"},
-            {"ready_files", ready},
-            {"failed_files", failed},
-        }).dump());
-
-    if (failed != 0) {
-        std::string first_error;
-
-        for (const auto& reason : failure_reasons) {
-            if (!reason.empty()) {
-                first_error = reason;
-                break;
-            }
-        }
-
-        return MakeError(
-            Errc::kUnavailable,
-            "snapshot storage incomplete: {} of {} files unavailable; "
-            "first error: {}",
-            failed,
-            selection.files.size(),
-            first_error);
-    }
-
-    return local_files;
-}
-
 
 template <typename Works, typename GetWork>
 std::unordered_set<std::string> ConnectedAuthors(const Works& works,
@@ -632,22 +432,9 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
   std::unordered_map<std::string, domain::Author> authors_by_id;
   std::size_t successful_files{0};
   std::size_t skipped_files{0};
-  if (selection.files.empty()) {
-    return MakeError(
-        Errc::kInvalidArgument,
-        "snapshot selection contains no files");
-  }
-
-  const auto requested_workers =
-      config_.ingest_concurrency > 0
-          ? static_cast<std::size_t>(config_.ingest_concurrency)
-          : std::size_t{1};
-
-  const auto width = std::min(
-      requested_workers,
-      selection.files.size());
-
-  const auto worker_count = width;
+  const auto width = std::max<std::size_t>(
+      1, std::min(static_cast<std::size_t>(config_.ingest_concurrency),
+                  selection.files.size()));
   const auto log_summary = [&](std::string_view status, std::string_view reason) {
     const nlohmann::json event = {
         {"event", "snapshot_pipeline"},
@@ -667,292 +454,109 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     };
     spdlog::info("{}", event.dump());
   };
-
-  // PHASE 1: ensure snapshot files exist on disk.
-
-  auto local_files_result = EnsureSnapshotFiles(
-      selection,
-      std::filesystem::path{config_.snapshot_storage_dir},
-      worker_count
-  );
-
-  if (!local_files_result) {
-      log_summary("failed", "snapshot_storage_failed");
-
-      return std::unexpected(local_files_result.error());
-  }
-
-  auto local_files = std::move(*local_files_result);
-
-  successful_files = local_files.size();
-  skipped_files = 0;
-
-  spdlog::info(
-      "Snapshot files ready: {}",
-      local_files.size());
-
-
-  // Counters for subsequent parsing phases.
   std::atomic<std::size_t> next_file{0};
   std::atomic<std::size_t> completed_files{0};
-  std::atomic<std::size_t> downloaded_files{0};
+  std::atomic<std::size_t> loaded_files{0};
   std::atomic<std::size_t> failed_files{0};
-
-  const auto log_interval =
-      std::max(local_files.size() / 10, std::size_t{10});
-
-  // PHASE 2: collect Russian author IDs
-  std::unordered_set<std::string> russian_author_ids;
-  if (config_.filter_russian_authors) {
-    std::vector<std::unordered_set<std::string>> russian_id_buckets(worker_count);
-
-    next_file.store(0);
-    completed_files.store(0);
-    downloaded_files.store(0);
-    failed_files.store(0);
-
-    {
-      const schools::ScopedTimer parse_timer{
-          "SnapshotRussianAuthors", config_.show_timer_logs};
-
-      std::vector<std::jthread> workers;
-      workers.reserve(worker_count);
-
-      for (std::size_t worker = 0; worker < worker_count; ++worker) {
-        workers.emplace_back([&, worker] {
-          while (true) {
-            const std::size_t index =
-                next_file.fetch_add(1, std::memory_order_relaxed);
-
-            if (index >= local_files.size()) {
-              break;
-            }
-
-            const auto status =
-                openalex::StreamSnapshotRussianAuthorIdsFromDisk(
-                    local_files[index],
-                    [&](std::unordered_set<std::string>&& ids) -> Status {
-                      auto& bucket = russian_id_buckets[worker];
-                      bucket.insert(
-                          std::make_move_iterator(ids.begin()),
-                          std::make_move_iterator(ids.end()));
-                      return {};
-                    });
-
-            if (status) {
-              downloaded_files.fetch_add(1, std::memory_order_relaxed);
-            } else {
-              failed_files.fetch_add(1, std::memory_order_relaxed);
-              spdlog::error(
-                  "Failed to parse Russian author IDs from {}: {}",
-                  local_files[index].string(),
-                  status.error().message);
-            }
-
-            completed_files.fetch_add(1, std::memory_order_relaxed);
-          }
-        });
-      }
-
-      workers.clear();
-    }
-
-    successful_files = downloaded_files.load();
-    skipped_files = failed_files.load();
-
-
-    for (auto& bucket : russian_id_buckets) {
-      russian_author_ids.merge(bucket);
-    }
-
-    spdlog::info(
-        "Russian author IDs collected: {}",
-        russian_author_ids.size());
-
-    if (failed_files.load() > 0) {
-      log_summary("failed", "russian_author_id_parse_failed");
-      
-      return MakeError(
-          Errc::kParse,
-          "Failed to parse {} snapshot files while collecting Russian authors",
-          failed_files.load());
-    }
-  }
-
-
-  // PHASE 3: GraphChi-only streaming import.
-  // Russian author IDs have already been collected.
-
-  if (config_.algorithms.GraphChiOnly()) {
-    spdlog::info(
-        "{}",
-        nlohmann::json({
-            {"event", "snapshot_graphchi_staging_started"},
-            {"selected_files", local_files.size()},
-            {"workers", worker_count},
-            {"russian_authors", russian_author_ids.size()},
-        }).dump());
-
-    auto imported = repository_.ReplaceGraphFromSnapshot(
-        selection,
-        local_files,
-        config_.filter_russian_authors,
-        russian_author_ids,
-        config_.snapshot_download_percent,
-        GraphChiOptionsFrom(config_),
-        worker_count
-    );
-
-    if (!imported) {
-      log_summary("failed", "snapshot_import_failed");
-      return std::unexpected(imported.error());
-    }
-
-    successful_files = imported->successful_files;
-    skipped_files = imported->skipped_files;
-
-    imported_works_count = imported->graph.works;
-    imported_authors_count = imported->imported_authors;
-    graph_authors = imported->graph.authors;
-    edge_count = imported->graph.edges;
-
-    log_summary(
-        skipped_files == 0 &&
-        selection.files.size() == selection.manifest_files
-            ? "success"
-            : "partial",
-        ""
-    );
-
-    return imported->graph;
-  }
-
-  // Non-GraphChi-only modes continue with the existing
-  // local parsing, Russian filtering and PrepareGraph().
-
-
-  //parse downloaded local archives.
-
-  next_file.store(0, std::memory_order_relaxed);
-  completed_files.store(0, std::memory_order_relaxed);
-  downloaded_files.store(0, std::memory_order_relaxed);
-  failed_files.store(0, std::memory_order_relaxed);
-
   struct SnapshotBucket {
     std::unordered_map<std::string, domain::Work> works;
     std::unordered_map<std::string, domain::Author> authors;
   };
-
+  const auto worker_count = std::min(width, selection.files.size());
   std::vector<SnapshotBucket> buckets(worker_count);
-
+  const auto log_interval =
+      std::max(selection.files.size() / 10, std::size_t{10});
   {
-    const schools::ScopedTimer parse_timer{
-        "SnapshotParse", config_.show_timer_logs};
-
+    const schools::ScopedTimer download_timer{"SnapshotDownload",
+                                              config_.show_timer_logs};
+    spdlog::info(
+        "{}", nlohmann::json({
+                                 {"event", "snapshot_download_started"},
+                                 {"selected_files", selection.files.size()},
+                                 {"workers", worker_count},
+                                 {"expected_bytes", selection.selected_bytes},
+                             })
+                  .dump());
     std::vector<std::jthread> workers;
     workers.reserve(worker_count);
-
     for (std::size_t worker = 0; worker < worker_count; ++worker) {
       workers.emplace_back([&, worker] {
         auto& bucket = buckets[worker];
-
         while (true) {
-          const auto index =
-              next_file.fetch_add(1, std::memory_order_relaxed);
-
-          if (index >= local_files.size()) {
+          const auto index = next_file.fetch_add(1, std::memory_order_relaxed);
+          if (index >= selection.files.size()) {
             return;
           }
-
-          
-          auto status = openalex::StreamSnapshotWorksFileFromDisk(
-              local_files[index],
-              [&](openalex::ParsedWork&& record) -> Status {
-                if (config_.filter_russian_authors &&
-                    !openalex::FilterToRussianAuthors(record, russian_author_ids)) {
-                  return {};
-                }
-
-                const std::string id = record.work.openalex_id;
-
-                if (!bucket.works.emplace(
-                        id, std::move(record.work)).second) {
-                  return {};
-                }
-
-                for (auto& author : record.authors) {
-                  const std::string author_id = author.openalex_id;
-                  bucket.authors.emplace(
-                      author_id, std::move(author));
-                }
-
-                return {};
-              }
-          );
-
-
-          if (status) {
-            downloaded_files.fetch_add(1, std::memory_order_relaxed);
-          } else {
-            failed_files.fetch_add(1, std::memory_order_relaxed);
-
-            spdlog::warn(
-                "{}",
-                nlohmann::json({
-                    {"event", "snapshot_file_parse_failed"},
-                    {"path", local_files[index].string()},
-                    {"reason", status.error().message},
-                }).dump());
+          const auto& file = selection.files[index];
+          auto read = openalex::ReadSnapshotWorksFile(file.url);
+          for (int attempt = 1; !read && attempt < 3; ++attempt) {
+            read = openalex::ReadSnapshotWorksFile(file.url);
           }
-
+          if (!read) {
+            failed_files.fetch_add(1, std::memory_order_relaxed);
+            spdlog::warn("{}",
+                         nlohmann::json({
+                                            {"event", "snapshot_file_skipped"},
+                                            {"url", file.url},
+                                            {"reason", read.error().message},
+                                            {"attempts", 3},
+                                        })
+                             .dump());
+          } else {
+            for (auto& record : *read) {
+              const std::string id = record.work.openalex_id;
+              if (!bucket.works.emplace(id, std::move(record.work)).second) {
+                continue;
+              }
+              for (auto& author : record.authors) {
+                const std::string author_id = author.openalex_id;
+                bucket.authors.emplace(author_id, std::move(author));
+              }
+            }
+            loaded_files.fetch_add(1, std::memory_order_relaxed);
+          }
           const auto completed =
               completed_files.fetch_add(1, std::memory_order_relaxed) + 1;
-
-          if (completed < local_files.size() &&
+          if (completed < selection.files.size() &&
               completed % log_interval == 0) {
-            spdlog::info(
-                "{}",
-                nlohmann::json({
-                    {"event", "snapshot_parse_progress"},
-                    {"completed_files", completed},
-                    {"selected_files", local_files.size()},
-                }).dump());
+            spdlog::info("{}",
+                         nlohmann::json(
+                             {
+                                 {"event", "snapshot_download_progress"},
+                                 {"completed_files", completed},
+                                 {"selected_files", selection.files.size()},
+                                 {"successful_files",
+                                  loaded_files.load(std::memory_order_relaxed)},
+                                 {"skipped_files",
+                                  failed_files.load(std::memory_order_relaxed)},
+                             })
+                             .dump());
           }
         }
       });
     }
-
     workers.clear();
   }
-
-  successful_files = downloaded_files.load(std::memory_order_relaxed);
-  skipped_files = failed_files.load(std::memory_order_relaxed);
-
   for (auto& bucket : buckets) {
     works.merge(bucket.works);
     authors_by_id.merge(bucket.authors);
   }
-
-  spdlog::info(
-      "{}",
-      nlohmann::json({
-          {"event", "snapshot_parse_finished"},
-          {"successful_files", successful_files},
-          {"skipped_files", skipped_files},
-      }).dump());
-
+  successful_files = loaded_files.load(std::memory_order_relaxed);
+  skipped_files = failed_files.load(std::memory_order_relaxed);
+  spdlog::info("{}", nlohmann::json({
+      {"event", "snapshot_download_finished"},
+      {"successful_files", successful_files},
+      {"skipped_files", skipped_files},
+  }).dump());
   imported_works_count = works.size();
   imported_authors_count = authors_by_id.size();
 
-  if (skipped_files != 0 || successful_files != selection.files.size()) {
-    log_summary("failed", "incomplete_parse");
-
-    return MakeError(
-        Errc::kUnavailable,
-        "snapshot parsing incomplete: {} of {} files parsed",
-        successful_files, selection.files.size());
+  if (skipped_files != 0 || successful_files == 0) {
+    log_summary("failed", "incomplete_download");
+    return MakeError(Errc::kUnavailable,
+                     "snapshot download incomplete: {} of {} files loaded",
+                     successful_files, selection.files.size());
   }
-
   std::vector<domain::Author> authors;
   auto prepared = [&] {
     const schools::ScopedTimer graph_timer{"SnapshotGraph",
@@ -997,7 +601,8 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
                                : *algorithms.bigclam_error);
   }
   {
-    const schools::ScopedTimer publish_timer{"SnapshotPublish", config_.show_timer_logs};
+    const schools::ScopedTimer publish_timer{"SnapshotPublish",
+                                             config_.show_timer_logs};
     auto published = repository_.PublishSnapshot(
         selection.release_date, config_.snapshot_download_percent, authors,
         prepared->EdgesToStore(config_.algorithms), prepared->articles,
@@ -1010,7 +615,11 @@ Result<domain::IngestResult> IngestService::RunSnapshot(
     }
   }
   result.communities = CommunityCount(algorithms, config_.algorithms);
-  log_summary(skipped_files == 0 && selection.files.size() == selection.manifest_files? "success" : "partial","");
+  log_summary(skipped_files == 0 && selection.files.size() ==
+                                      selection.manifest_files
+                  ? "success"
+                  : "partial",
+              "");
   return result;
 }
 
@@ -1020,7 +629,6 @@ Result<domain::IngestResult> IngestService::RunFromDatabase() {
 
 Result<domain::IngestResult> IngestService::RunFromDatabase(Algorithms selected) {
   spdlog::info("Download skipped: reusing existing PostgreSQL data");
-  //здесь осталась старая логика
   if (selected.GraphChiOnly()) {
     return repository_.ClusterGraphChi(GraphChiOptionsFrom(config_));
   }

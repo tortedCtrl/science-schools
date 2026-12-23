@@ -1,3 +1,5 @@
+#include "repository/neo4j_test.hpp"
+#include <string_view>
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -33,7 +35,8 @@ void SetCorsHeaders(httplib::Response& response) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  const bool demo = argc == 2 && std::string_view(argv[1]) == "--demo";
   auto config = schools::Config::Load();
   if (!config) {
     spdlog::error("Invalid configuration: {}", config.error().message);
@@ -44,7 +47,7 @@ int main() {
   spdlog::set_pattern("%Y-%m-%d %H:%M:%S.%e [%^%l%$] [t%t] %v");
   spdlog::info("Configuration: max_authors={}", config->ingest_max_authors);
 
-  spdlog::info("Connecting to PostgreSQL");
+  spdlog::info("Connecting to Neo4j");
   schools::repository::Database database;
   auto opened = database.Open(config->db_connection, config->db_pool_size);
   if (!opened) {
@@ -57,6 +60,9 @@ int main() {
     spdlog::error("{}", schema.error().message);
     return 1;
   }
+
+  if (argc == 2 && std::string_view(argv[1]) == "--test-neo4j")
+    return schools::repository::TestNeo(database);
 
   schools::repository::AuthorRepository author_repository(database);
   schools::repository::GraphRepository graph_repository(database);
@@ -71,7 +77,7 @@ int main() {
   schools::service::IngestService ingest_service(
       *config, ingest_repository, community_repository, graph_repository,
       ingest_source);
-  if (config->ingestion_source != schools::IngestionSource::kSnapshot) {
+  if (!demo && config->ingestion_source != schools::IngestionSource::kSnapshot) {
     const schools::Result<schools::domain::IngestResult> ingested = [&]() {
     if (config->ingestion_source == schools::IngestionSource::kApi) {
       return ingest_service.Run();
@@ -100,7 +106,7 @@ int main() {
       });
 
   std::jthread snapshot_worker;
-  if (config->ingestion_source == schools::IngestionSource::kSnapshot) {
+  if (!demo && config->ingestion_source == schools::IngestionSource::kSnapshot) {
     snapshot_worker = std::jthread{[&](std::stop_token stop) {
       std::condition_variable_any wakeup;
       std::mutex mutex;

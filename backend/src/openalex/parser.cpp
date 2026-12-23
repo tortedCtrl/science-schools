@@ -188,46 +188,6 @@ Result<ParsedWork> ParseWorkRecord(const Json& item) {
     return MakeError(Errc::kParse, "invalid OpenAlex work: {}", error.what());
   }
 }
-Result<std::unordered_set<std::string>> ParseRussianAuthorIds(
-    const nlohmann::json& item) {
-  if (!item.is_object()) {
-    return MakeError(Errc::kParse, "OpenAlex work is not an object");
-  }
-
-  std::unordered_set<std::string> russian_author_ids;
-
-  if (!item.contains("authorships") || !item["authorships"].is_array()) {
-    return russian_author_ids;
-  }
-
-  for (const Json& authorship : item["authorships"]) {
-    if (!authorship.is_object() ||
-        !authorship.contains("author") ||
-        !authorship["author"].is_object()) {
-      continue;
-    }
-
-    const std::string author_id = GetString(authorship["author"], "id");
-    if (author_id.empty()) {
-      continue;
-    }
-
-    if (!authorship.contains("institutions") ||
-        !authorship["institutions"].is_array()) {
-      continue;
-    }
-
-    for (const Json& institution : authorship["institutions"]) {
-      if (institution.is_object() &&
-          GetString(institution, "country_code") == "RU") {
-        russian_author_ids.insert(author_id);
-        break;
-      }
-    }
-  }
-
-  return russian_author_ids;
-}
 
 Result<std::vector<domain::Work>> ParseWorks(
     std::string_view body,

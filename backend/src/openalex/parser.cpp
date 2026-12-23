@@ -167,11 +167,17 @@ Result<std::vector<domain::Author>> ParseAuthors(std::string_view body) {
     author.openalex_id = GetString(item, "id");
     author.name = GetString(item, "display_name");
     if (item.contains("last_known_institutions") &&
-        item["last_known_institutions"].is_array() &&
-        !item["last_known_institutions"].empty() &&
-        item["last_known_institutions"][0].is_object()) {
-      author.institution_name =
-          GetString(item["last_known_institutions"][0], "display_name");
+        item["last_known_institutions"].is_array()) {
+      for (const auto& institution : item["last_known_institutions"]) {
+        const auto id{GetString(institution, "id")};
+        if (id == kSpbuId || id == std::string{"https://openalex.org/"} + kSpbuId) {
+          author.institution_name = GetString(institution, "display_name");
+          break;
+        }
+        if (author.institution_name.empty()) {
+          author.institution_name = GetString(institution, "display_name");
+        }
+      }
     }
 
     if (!author.openalex_id.empty()) {

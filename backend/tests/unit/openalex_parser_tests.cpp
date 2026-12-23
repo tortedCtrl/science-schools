@@ -62,6 +62,19 @@ TEST_CASE("empty OpenAlex result arrays are successful empty pages") {
   CHECK(works->empty());
 }
 
+TEST_CASE("author parser prefers SPbU among multiple affiliations") {
+  const auto result{ParseAuthors(R"({"results":[{
+    "id":"A1",
+    "last_known_institutions":[
+      {"id":"I1","display_name":"Other"},
+      {"id":"https://openalex.org/I172901346","display_name":"St Petersburg University"}
+    ]
+  }]})")};
+  REQUIRE(result);
+  REQUIRE(result->size() == 1);
+  CHECK(result->front().institution_name == "St Petersburg University");
+}
+
 TEST_CASE("author parser preserves identifiers Unicode names and institution") {
   const auto result = ParseAuthors(R"({"results":[{
     "id":"https://openalex.org/A1",

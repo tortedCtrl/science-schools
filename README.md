@@ -50,7 +50,7 @@ VCPKG_ROOT=/home/ВАШ_ПОЛЬЗОВАТЕЛЬ_WSL/vcpkg
 
 Источник задаётся только полем `ingestion.source` в [backend/config.json](./backend/config.json):
 
-- `api` — прежняя загрузка российских авторов через OpenAlex API с фильтром `last_known_institutions.country_code:RU` и существующими `ingest_*` параметрами; `ingest_concurrency` также используется в snapshot-режиме;
+- `api` — выборка 10 000 авторов, у которых СПбГУ (Россия) указан среди последних известных организаций в OpenAlex (`last_known_institutions.id:I172901346`). Фильтр учитывает аффилиацию, без проверки гражданства; `ingest_concurrency` также используется в snapshot-режиме;
 - `database` — пересчёт сообществ по уже сохранённому графу без обращения к OpenAlex;
 - `snapshot` — бесплатный публичный снапшот `works` из S3, без API-ключа.
 

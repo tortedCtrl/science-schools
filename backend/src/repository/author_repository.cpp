@@ -297,7 +297,7 @@ Result<std::optional<domain::AuthorCard>> AuthorRepository::GetAuthorCard(
     const std::string query = std::string(kWeightedDegreeCte) + R"sql(
       SELECT a.id, a.openalex_id, a.name, ac.community_id,
              a.institution_name, COALESCE(wd.weighted_degree, 0),
-             art.id, art.title, art.year
+             art.id, art.title, art.year, art.abstract_text
       FROM authors a
       LEFT JOIN author_communities ac
         ON ac.author_id = a.id
@@ -327,6 +327,7 @@ Result<std::optional<domain::AuthorCard>> AuthorRepository::GetAuthorCard(
       domain::Article article{};
       article.openalex_id = row.get<std::string>(6);
       article.title = row.get<std::string>(7);
+      article.abstract = row.get<std::string>(9);
       if (row.get_indicator(8) != soci::i_null) {
         article.year = row.get<std::int32_t>(8);
       }

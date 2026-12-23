@@ -31,10 +31,39 @@ find_package(fmt CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(httplib CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
+find_path(SENTENCEPIECE_INCLUDE_DIR sentencepiece_processor.h REQUIRED)
+find_library(SENTENCEPIECE_LIBRARY sentencepiece REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(ZLIB REQUIRED)
 
 include(FetchContent)
+set(ONNXRUNTIME_ROOT "" CACHE PATH "Path to the ONNX Runtime C++ SDK")
+if(NOT ONNXRUNTIME_ROOT)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        set(ort_arch aarch64)
+        set(ort_hash 81a46251dd90da4122f4b9ceb4433f836fbc79ee1eddffca7c09033af81a1939)
+    else()
+        set(ort_arch x64)
+        set(ort_hash bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503)
+    endif()
+    FetchContent_Declare(
+        onnxruntime_sdk
+        URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-${ort_arch}-1.32.0.tgz
+        URL_HASH SHA256=${ort_hash}
+    )
+    FetchContent_MakeAvailable(onnxruntime_sdk)
+    set(ONNXRUNTIME_ROOT "${onnxruntime_sdk_SOURCE_DIR}")
+endif()
+add_library(onnxruntime SHARED IMPORTED)
+set_target_properties(onnxruntime PROPERTIES
+    IMPORTED_LOCATION "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so.1.32.0"
+    INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_ROOT}/include"
+)
+add_library(sentencepiece UNKNOWN IMPORTED)
+set_target_properties(sentencepiece PROPERTIES
+    IMPORTED_LOCATION "${SENTENCEPIECE_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${SENTENCEPIECE_INCLUDE_DIR}"
+)
 FetchContent_Declare(
     AnyAny
     GIT_REPOSITORY https://github.com/kelbon/AnyAny.git
@@ -154,8 +183,18 @@ endif()
 
 add_subdirectory(src)
 
+add_library(backend_embeddings STATIC
+    src/semantic/e5_embedder.cpp
+    src/api/semantic_routes.cpp
+)
+target_include_directories(backend_embeddings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(backend_embeddings PUBLIC
+    backend_core fmt::fmt onnxruntime sentencepiece httplib::httplib
+    spdlog::spdlog nlohmann_json::nlohmann_json
+)
+
 add_executable(backend_server main.cpp)
-target_link_libraries(backend_server PRIVATE backend_core)
+target_link_libraries(backend_server PRIVATE backend_embeddings backend_core)
 
 option(STATIC_RUNTIME "Link libstdc++ and libgcc statically" OFF)
 if(STATIC_RUNTIME AND NOT MSVC)

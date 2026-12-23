@@ -10,6 +10,8 @@
 
 namespace schools::openalex {
 
+inline constexpr char kSpbuId[]{"I172901346"};
+
 struct ParsedWork {
   domain::Work work;
   std::vector<domain::Author> authors;

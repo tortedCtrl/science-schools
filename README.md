@@ -50,7 +50,7 @@ VCPKG_ROOT=/home/ВАШ_ПОЛЬЗОВАТЕЛЬ_WSL/vcpkg
 
 Источник задаётся только полем `ingestion.source` в [backend/config.json](./backend/config.json):
 
-- `api` — прежняя загрузка российских авторов через OpenAlex API с фильтром `last_known_institutions.country_code:RU` и существующими `ingest_*` параметрами; `ingest_concurrency` также используется в snapshot-режиме;
+- `api` — выборка 10 000 авторов, у которых СПбГУ (Россия) указан среди последних известных организаций в OpenAlex (`last_known_institutions.id:I172901346`). Фильтр учитывает аффилиацию, без проверки гражданства; `ingest_concurrency` также используется в snapshot-режиме;
 - `database` — пересчёт сообществ по уже сохранённому графу без обращения к OpenAlex;
 - `snapshot` — бесплатный публичный снапшот `works` из S3, без API-ключа.
 
@@ -122,6 +122,61 @@ ctest --test-dir backend/build -L '^integration$' --output-on-failure
 создаёт отдельную временную схему и удаляет её после завершения. Если
 `SCIENCE_TEST_DATABASE` не задана, PostgreSQL-тесты пропускаются. В CI эта
 переменная задаётся в workflow автоматически.
+
+## C++ модуль векторизации текста
+
+`backend_embeddings` использует ONNX Runtime и SentencePiece, чтобы получить
+вектор через `intfloat/multilingual-e5-small`. `E5Embedder::Embed` принимает
+текст запроса или статьи, добавляет нужный префикс `query: ` или `passage: `,
+усредняет выход модели и нормализует вектор размерности 384. Сервер загружает
+модель один раз при запуске из `semantic_model_dir` в `backend/config.json`;
+путь можно переопределить переменной `SEMANTIC_MODEL_DIR`. Если файлы модели
+отсутствуют, сервер завершится с ошибкой. Docker-образ включает модель и
+необходимые библиотеки.
+
+При включённой модели нужен PostgreSQL с pgvector (входит в Docker Compose).
+При первом запуске сервер создаёт расширение `vector` в схеме `public`
+и индекс HNSW. Если у пользователя БД нет таких прав, администратор должен
+заранее выполнить `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public`.
+Фоновый поток индексирует непустые аннотации и продолжает работу после
+перезапуска. Пока идёт индексация, поиск видит только обработанные статьи.
+Для старых снимков без сохранённых аннотаций потребуется повторный импорт.
+
+`GET /search/semantic?q=...&algorithm=leiden|bigclam|graphchi` возвращает до
+100 ближайших статей в `articles` с полями `article_id`, `title`, `abstract`, `authors` и `similarity` (косинусное сходство по убыванию).
+Массив `authors` содержит `id` и `name` авторов конкретной статьи из локального графа,
+включая авторов без сообщества. Необязательный
+параметр `min_similarity` от −1 до 1 отсекает статьи до подсчёта сообществ.
+Например, `/search/semantic?q=computer%20vision&algorithm=leiden&min_similarity=0.8`.
+По умолчанию порог не применяется.
+Для подсветки графа ответ включает до 20 `communities` с `community_id`,
+`matched_author_ids` и `matched_article_count` из последнего запуска алгоритма.
+Один автор может входить в несколько сообществ. Поле `total_communities`
+учитывает все найденные сообщества до ограничения выдачи.
+
+Для теста с реальной моделью нужны два файла, которые не входят в Git:
+
+```bash
+mkdir -p backend/models/e5
+curl -L --fail https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/onnx/model_O4.onnx -o backend/models/e5/model_O4.onnx
+curl -L --fail https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/onnx/sentencepiece.bpe.model -o backend/models/e5/sentencepiece.bpe.model
+```
+
+Проверка с реальной моделью:
+
+```bash
+SCIENCE_E5_MODEL_DIR="$(pwd)/backend/models/e5" \
+  ctest --test-dir backend/build \
+  -R '^(embedding:|semantic route:)' --output-on-failure
+```
+
+ONNX Runtime C++ SDK скачивается при конфигурации CMake. Если он установлен
+локально, можно передать `-DONNXRUNTIME_ROOT=/путь/к/SDK`.
+
+Импорт статей через OpenAlex API или снапшот восстанавливает текст аннотации
+из `abstract_inverted_index` и сохраняет его в PostgreSQL. Если OpenAlex не
+предоставил аннотацию, поле остаётся пустым. Уже импортированные статьи
+получат аннотации после повторного импорта.
 
 ## REST API
 

@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -27,6 +28,7 @@
 #include "common/error.hpp"
 #include "domain/models.hpp"
 #include "openalex/snapshot_reader.hpp"
+#include "repository/article_search_repository.hpp"
 #include "repository/author_repository.hpp"
 #include "repository/bulk_insert.hpp"
 #include "repository/community_repository.hpp"
@@ -150,6 +152,7 @@ struct Fixture {
     biology.score = 0.2;
     const Article first{.openalex_id = "W1",
                         .title = "First publication",
+                        .abstract = "Computer vision for medical images",
                         .year = 2020,
                         .topics = {vision, biology}};
     vision.score = 0.4;
@@ -273,7 +276,7 @@ TEST_CASE("GraphChi parallel snapshot import discards partial files and preserve
     REQUIRE(closed == Z_OK);
   };
   const std::string coauthored =
-      R"json({"id":"W1","title":"Shared","authorships":[{"author":{"id":"A1","display_name":"Alpha"}},{"author":{"id":"A2","display_name":"Beta"}}],"topics":[{"id":"T1","display_name":"Topic","score":0.8}]})json";
+      R"json({"id":"W1","title":"Shared","abstract_inverted_index":{"Medical":[0],"images":[1]},"authorships":[{"author":{"id":"A1","display_name":"Alpha"}},{"author":{"id":"A2","display_name":"Beta"}}],"topics":[{"id":"T1","display_name":"Topic","score":0.8}]})json";
   const std::string second =
       R"json({"id":"W2","title":"Second","authorships":[{"author":{"id":"A1"}},{"author":{"id":"A2"}}]})json";
   const std::string solo =
@@ -317,6 +320,7 @@ TEST_CASE("GraphChi parallel snapshot import discards partial files and preserve
   CHECK(published->skipped_files == 0);
   CHECK(published->graph.works == 4);
   CHECK(published->graph.articles == 3);
+  CHECK(fixture.Count("author_meta_articles WHERE abstract_text = 'Medical images'") == 1);
   CHECK(published->graph.authors == 2);
   CHECK(published->graph.edges == 6);
   CHECK(fixture.Count("coauthorship_edges") == 0);
@@ -486,6 +490,9 @@ TEST_CASE("PostgreSQL graph round trip preserves authors weights and articles",
   CHECK(author_card.articles.at(0).year == 2025);
   CHECK(author_card.articles.at(1).openalex_id == "W1");
   CHECK(author_card.articles.at(1).title == "First publication");
+  CHECK(author_card.articles.at(1).abstract ==
+        "Computer vision for medical images");
+  CHECK(author_card.articles.at(0).abstract.empty());
 }
 
 TEST_CASE("PostgreSQL article topic join does not multiply authors or topics",
@@ -527,6 +534,120 @@ TEST_CASE("PostgreSQL article topic join does not multiply authors or topics",
   CHECK(topic.get<std::string>(1) == "S1");
   CHECK(topic.get<std::string>(2) == "F1");
   CHECK(topic.get<std::string>(3) == "D1");
+}
+
+TEST_CASE("semantic index ranks nonblank passages and rejects stale embeddings",
+          "[integration]") {
+  Fixture fixture{};
+  fixture.Seed();
+  {
+    auto first = fixture.database.Acquire();
+    RequireSuccess(first);
+    const auto path = "SET search_path TO " + fixture.schema.Name() + ", public";
+    **first << path;
+    fixture.Execute(path);
+  }
+  schools::repository::ArticleSearchRepository search{fixture.database};
+  RequireSuccess(search.EnsureVectorIndex());
+  RequireSuccess(search.EnsureVectorIndex());
+  const auto pending = search.PendingPassages();
+  RequireSuccess(pending);
+  REQUIRE(pending->size() == 1);
+  CHECK(pending->front().article_id == "W1");
+
+  std::array<float, 384> query{};
+  CHECK_FALSE(search.FindSimilarArticles(query, 1));
+  query.front() = 1.0F;
+  fixture.Execute("UPDATE author_meta_articles SET abstract_text = 'Changed' "
+                  "WHERE id = 'W1'");
+  RequireSuccess(search.StoreEmbedding(pending->front(), query));
+  CHECK(fixture.Count("author_meta_articles WHERE embedding IS NOT NULL") == 0);
+
+  fixture.Execute("UPDATE author_meta_articles SET abstract_text = 'Biology' "
+                  "WHERE id = 'W2'");
+  const auto passages = search.PendingPassages();
+  RequireSuccess(passages);
+  REQUIRE(passages->size() == 2);
+  std::array<float, 384> other{};
+  other.back() = 1.0F;
+  for (const auto& passage : *passages) {
+    RequireSuccess(search.StoreEmbedding(
+        passage, passage.article_id == "W1" ? query : other));
+  }
+  const auto matches = search.FindSimilarArticles(query, 100);
+  RequireSuccess(matches);
+  REQUIRE(matches->size() == 2);
+  CHECK(matches->front().abstract == "Changed");
+  CHECK(matches->front().similarity == Catch::Approx(1.0));
+  CHECK(matches->back().similarity == Catch::Approx(0.0));
+  const auto limited = search.FindSimilarArticles(query, 1);
+  RequireSuccess(limited);
+  REQUIRE(limited->size() == 1);
+  CHECK(limited->front().article_id == "W1");
+  REQUIRE(limited->front().authors.size() == 2);
+  CHECK(limited->front().authors.front().id == 0);
+  CHECK(limited->front().authors.back().name == "Boris");
+  REQUIRE(matches->back().authors.size() == 2);
+  CHECK(matches->back().authors.back().name == "Clara");
+
+  fixture.Execute("DELETE FROM author_to_article WHERE article_id = 'W1'");
+  const auto orphan{search.FindSimilarArticles(query, 1)};
+  RequireSuccess(orphan);
+  REQUIRE(orphan->size() == 1);
+  CHECK(orphan->front().authors.empty());
+}
+
+TEST_CASE("semantic article matches map to current Leiden and BigCLAM runs",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Seed();
+  schools::repository::ArticleSearchRepository search{fixture.database};
+  const std::vector<schools::repository::SimilarArticle> matches{
+      {.article_id = "W1", .similarity = 0.9},
+      {.article_id = "W2", .similarity = 0.8},
+      {.article_id = "W1", .similarity = 0.7}};
+
+  const std::vector<Membership> leiden{{.author_id = 0, .community_id = 7},
+                                       {.author_id = 1, .community_id = 7},
+                                       {.author_id = 2, .community_id = 8}};
+  const std::vector<Membership> bigclam{{.author_id = 0, .community_id = 7},
+                                        {.author_id = 0, .community_id = 8},
+                                        {.author_id = 1, .community_id = 7},
+                                        {.author_id = 2, .community_id = 8}};
+  RequireSuccess(fixture.communities.SaveLeidenResults(leiden, {}));
+  RequireSuccess(fixture.communities.SaveBigClamResults(bigclam, {}));
+
+  const auto leiden_result = search.MapToCommunities(matches, "leiden");
+  RequireSuccess(leiden_result);
+  REQUIRE(leiden_result->size() == 2);
+  CHECK(leiden_result->at(0).community_id == 7);
+  CHECK(leiden_result->at(0).matched_author_ids ==
+        std::vector<std::int32_t>{0, 1});
+  CHECK(leiden_result->at(0).matched_article_count == 2);
+  CHECK(leiden_result->at(1).community_id == 8);
+  CHECK(leiden_result->at(1).matched_author_ids ==
+        std::vector<std::int32_t>{2});
+  CHECK(leiden_result->at(1).matched_article_count == 1);
+
+  const auto bigclam_result = search.MapToCommunities(matches, "bigclam");
+  RequireSuccess(bigclam_result);
+  REQUIRE(bigclam_result->size() == 2);
+  CHECK(bigclam_result->at(0).matched_author_ids ==
+        std::vector<std::int32_t>{0, 1});
+  CHECK(bigclam_result->at(1).matched_author_ids ==
+        std::vector<std::int32_t>{0, 2});
+  CHECK(bigclam_result->at(0).matched_article_count == 2);
+  CHECK(bigclam_result->at(1).matched_article_count == 2);
+
+  const std::vector<Membership> newer_leiden{
+      {.author_id = 2, .community_id = 9}};
+  RequireSuccess(fixture.communities.SaveLeidenResults(newer_leiden, {}));
+  const auto latest = search.MapToCommunities(matches, "leiden");
+  RequireSuccess(latest);
+  REQUIRE(latest->size() == 1);
+  CHECK(latest->front().community_id == 9);
+  CHECK(latest->front().matched_author_ids == std::vector<std::int32_t>{2});
+  CHECK(latest->front().matched_article_count == 1);
 }
 
 TEST_CASE(

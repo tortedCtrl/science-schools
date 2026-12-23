@@ -12,6 +12,7 @@ const isCommunityNode = (n: GraphNode): boolean =>
 export interface UseNodeCanvasObjectParams {
   algorithmMode: AlgorithmMode;
   highlightedNodeIds: ReadonlySet<string>;
+  semanticAuthorIds: ReadonlySet<string>;
   mainSearchNodeId: string | null;
   communityColorMap: ReadonlyMap<number, string>;
   drilldownColors: ReadonlyMap<number, string>;
@@ -22,6 +23,7 @@ export interface UseNodeCanvasObjectParams {
 export function useNodeCanvasObject({
   algorithmMode,
   highlightedNodeIds,
+  semanticAuthorIds,
   mainSearchNodeId,
   communityColorMap,
   drilldownColors,
@@ -62,7 +64,8 @@ export function useNodeCanvasObject({
         } else {
           sectorColors = matched.map((c) => drilldownColors.get(c)!);
         }
-      } else if (algorithmMode !== 'bigclam' && node.community_id != null) {
+      } else if (node.community_id != null &&
+          (algorithmMode !== 'bigclam' || semanticAuthorIds.size > 0)) {
         fillColor = `hsl(${(node.community_id * 137.508) % 360} 70% 55%)`;
       } else {
         fillColor = node.type === 'project' ? '#52c41a' : '#1890ff';
@@ -107,6 +110,14 @@ export function useNodeCanvasObject({
       ctx.stroke();
       ctx.setLineDash([]);
 
+      if (semanticAuthorIds.has(String(node.id))) {
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 3 / scale, 0, 2 * Math.PI);
+        ctx.strokeStyle = '#ffdb70';
+        ctx.lineWidth = 2.5 / scale;
+        ctx.stroke();
+      }
+
       const label = node.name || '';
       const fontSize = Math.max(4, (isCommunity ? 10 : 12) / scale);
       if (scale >= (isCommunity ? 0.5 : 0.8) && label) {
@@ -128,6 +139,7 @@ export function useNodeCanvasObject({
     [
       algorithmMode,
       highlightedNodeIds,
+      semanticAuthorIds,
       mainSearchNodeId,
       communityColorMap,
       drilldownColors,

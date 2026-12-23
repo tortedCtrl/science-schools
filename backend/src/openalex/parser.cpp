@@ -1,12 +1,15 @@
 #include "openalex/parser.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace schools::openalex {
 namespace {
@@ -32,6 +35,39 @@ double GetDouble(const Json& object, const char* key) {
     return 0.0;
   }
   return object[key].get<double>();
+}
+
+std::string ReconstructAbstract(const Json& item) {
+  if (!item.contains("abstract_inverted_index") ||
+      !item["abstract_inverted_index"].is_object()) {
+    return {};
+  }
+
+  std::vector<std::pair<std::int64_t, std::string>> words;
+  for (auto it = item["abstract_inverted_index"].begin();
+       it != item["abstract_inverted_index"].end(); ++it) {
+    if (!it.value().is_array()) {
+      return {};
+    }
+    for (const Json& position : it.value()) {
+      if (!position.is_number_integer() || position.get<std::int64_t>() < 0) {
+        return {};
+      }
+      words.emplace_back(position.get<std::int64_t>(), it.key());
+    }
+  }
+  std::ranges::sort(words, {}, &std::pair<std::int64_t, std::string>::first);
+  std::string abstract;
+  for (std::size_t index{0}; index < words.size(); ++index) {
+    if (index != 0 && words[index].first == words[index - 1].first) {
+      return {};
+    }
+    if (index != 0) {
+      abstract += ' ';
+    }
+    abstract += words[index].second;
+  }
+  return abstract;
 }
 
 domain::ArticleTopic ParseTopic(const Json& item,
@@ -71,6 +107,7 @@ domain::Work ParseWorkFields(const Json& item) {
   domain::Work work{};
   work.openalex_id = GetString(item, "id");
   work.title = GetString(item, "title");
+  work.abstract = ReconstructAbstract(item);
   work.year = GetInt(item, "publication_year");
 
   if (item.contains("topics") && item["topics"].is_array()) {
@@ -130,11 +167,17 @@ Result<std::vector<domain::Author>> ParseAuthors(std::string_view body) {
     author.openalex_id = GetString(item, "id");
     author.name = GetString(item, "display_name");
     if (item.contains("last_known_institutions") &&
-        item["last_known_institutions"].is_array() &&
-        !item["last_known_institutions"].empty() &&
-        item["last_known_institutions"][0].is_object()) {
-      author.institution_name =
-          GetString(item["last_known_institutions"][0], "display_name");
+        item["last_known_institutions"].is_array()) {
+      for (const auto& institution : item["last_known_institutions"]) {
+        const auto id{GetString(institution, "id")};
+        if (id == kSpbuId || id == std::string{"https://openalex.org/"} + kSpbuId) {
+          author.institution_name = GetString(institution, "display_name");
+          break;
+        }
+        if (author.institution_name.empty()) {
+          author.institution_name = GetString(institution, "display_name");
+        }
+      }
     }
 
     if (!author.openalex_id.empty()) {

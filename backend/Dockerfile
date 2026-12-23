@@ -21,6 +21,7 @@ RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
         bison \
         flex \
         ccache \
+        libsentencepiece-dev \
     && git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
     && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics \
     && rm -rf /var/lib/apt/lists/*
@@ -39,6 +40,16 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
 RUN git clone --depth 1 https://github.com/snap-stanford/snap.git /opt/snap \
     && make -C /opt/snap/examples/bigclam -j4 \
         LDFLAGS="-static-libstdc++ -static-libgcc"
+
+RUN mkdir -p /opt/models/e5 \
+    && curl -L --fail --retry 5 \
+        https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/onnx/model_O4.onnx \
+        -o /opt/models/e5/model_O4.onnx \
+    && curl -L --fail --retry 5 \
+        https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/onnx/sentencepiece.bpe.model \
+        -o /opt/models/e5/sentencepiece.bpe.model \
+    && echo '4654c156f3e4171abc9c716cdb771bf9116455d15ac1aab364aeeede0e3205b0  /opt/models/e5/model_O4.onnx' | sha256sum -c - \
+    && echo 'cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865  /opt/models/e5/sentencepiece.bpe.model' | sha256sum -c -
 # Сборка кода
 COPY . .
 
@@ -50,20 +61,26 @@ RUN --mount=type=cache,target=/root/.ccache \
         -DSTATIC_RUNTIME=ON \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-    && cmake --build build \
-    && find /usr/local /usr -name 'libgomp.so.1' -exec cp {} /tmp/libgomp.so.1 \; -quit
+    && cmake --build build --parallel 2 \
+    && cp "$(gcc -print-file-name=libgomp.so.1)" /tmp/libgomp.so.1 \
+    && cp "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/libsentencepiece.so.0" /tmp/libsentencepiece.so.0
 
 # Образ для исполнения
 FROM gcr.io/distroless/cc-debian12 AS runtime
 
-COPY --from=builder /tmp/libgomp.so.1 /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /tmp/libgomp.so.1 /usr/local/lib/
 COPY --from=builder /opt/snap/examples/bigclam/bigclam /usr/local/bin/bigclam
 
 USER nonroot
 
 COPY --from=builder /src/build/graphchi_worker /usr/local/bin/graphchi_worker
 COPY --from=builder /src/build/backend_server /usr/local/bin/backend_server
+COPY --from=builder /src/build/_deps/onnxruntime_sdk-src/lib/libonnxruntime.so.1.32.0 /usr/local/lib/libonnxruntime.so.1
+COPY --from=builder /tmp/libsentencepiece.so.0 /usr/local/lib/libsentencepiece.so.0
+COPY --from=builder /opt/models/e5 /opt/models/e5
 COPY --from=builder /src/config.json /etc/science-schools/config.json
 ENV CONFIG_PATH=/etc/science-schools/config.json
+ENV SEMANTIC_MODEL_DIR=/opt/models/e5
+ENV LD_LIBRARY_PATH=/usr/local/lib
 
 ENTRYPOINT ["/usr/local/bin/backend_server"]

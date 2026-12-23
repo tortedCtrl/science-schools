@@ -44,3 +44,23 @@ catch_discover_tests(algorithm_comparison_tests
     ADD_TAGS_AS_LABELS
     PROPERTIES LABELS "unit"
 )
+
+add_executable(e5_embedder_tests e5_embedder_tests.cpp)
+target_link_libraries(e5_embedder_tests PRIVATE
+    backend_embeddings
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(e5_embedder_tests
+    TEST_PREFIX "embedding: "
+    PROPERTIES LABELS "unit"
+)
+
+add_executable(semantic_routes_tests semantic_routes_tests.cpp)
+target_link_libraries(semantic_routes_tests PRIVATE
+    backend_embeddings
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(semantic_routes_tests
+    TEST_PREFIX "semantic route: "
+    PROPERTIES LABELS "unit"
+)

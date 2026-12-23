@@ -5,26 +5,68 @@
 #include <string>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 #include "api/routes.hpp"
+#include "api/semantic_routes.hpp"
 #include "common/config.hpp"
 #include "common/scoped_timer.hpp"
 #include "openalex/snapshot_manifest.hpp"
 #include "repository/author_repository.hpp"
+#include "repository/article_search_repository.hpp"
 #include "repository/community_repository.hpp"
 #include "repository/database.hpp"
 #include "repository/graph_repository.hpp"
 #include "repository/ingest_repository.hpp"
 #include "repository/schema.hpp"
+#include "semantic/e5_embedder.hpp"
 #include "service/ingest_service.hpp"
 #include "service/openalex_ingest_source.hpp"
 #include "service/query_service.hpp"
 #include "service/ai_service.hpp"
 
 namespace {
+
+void IndexPassages(std::stop_token stop, schools::semantic::E5Embedder& model,
+                   schools::repository::ArticleSearchRepository& repository) {
+  std::condition_variable_any wakeup{};
+  std::mutex mutex{};
+  std::string after{};
+  while (!stop.stop_requested()) {
+    const auto passages = repository.PendingPassages(after);
+    if (!passages) {
+      spdlog::error("Reading article passages failed: {}",
+                    passages.error().message);
+    } else if (!passages->empty()) {
+      for (const auto& passage : *passages) {
+        if (stop.stop_requested()) {
+          return;
+        }
+        after = passage.article_id;
+        const auto vector = model.Embed(passage.abstract,
+                                        schools::semantic::TextKind::kPassage);
+        if (!vector) {
+          spdlog::error("Embedding article {} failed: {}", after,
+                        vector.error().message);
+          continue;
+        }
+        const auto stored = repository.StoreEmbedding(passage, *vector);
+        if (!stored) {
+          spdlog::error("Storing article {} failed: {}", after,
+                        stored.error().message);
+        }
+      }
+      continue;
+    }
+    after.clear();
+    std::unique_lock lock{mutex};
+    wakeup.wait_for(lock, stop, std::chrono::seconds{10}, [] { return false; });
+  }
+}
 
 void SetCorsHeaders(httplib::Response& response) {
   response.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -84,8 +126,36 @@ int main() {
     }
   }
 
+  std::unique_ptr<schools::semantic::E5Embedder> embedding_model{};
+  if (!config->semantic_model_dir.empty()) {
+    auto loaded =
+        schools::semantic::E5Embedder::Load(config->semantic_model_dir);
+    if (!loaded) {
+      spdlog::error("Semantic model initialization failed: {}",
+                    loaded.error().message);
+      return 1;
+    }
+    embedding_model = std::move(*loaded);
+    spdlog::info("Semantic model loaded");
+  }
+
   httplib::Server server;
+  schools::repository::ArticleSearchRepository article_search_repository{
+      database};
+  std::jthread embedding_worker{};
+  if (embedding_model) {
+    const auto initialized = article_search_repository.EnsureVectorIndex();
+    if (!initialized) {
+      spdlog::error("{}", initialized.error().message);
+      return 1;
+    }
+    embedding_worker = std::jthread{[&](std::stop_token stop) {
+      IndexPassages(stop, *embedding_model, article_search_repository);
+    }};
+  }
   schools::api::RegisterRoutes(server, query_service, ai_service, *config);
+  schools::api::RegisterSemanticRoutes(server, embedding_model.get(),
+                                       article_search_repository);
 
   const std::string frontend_port = config->frontend_port;
   server.set_post_routing_handler(

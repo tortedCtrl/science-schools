@@ -132,7 +132,7 @@ Result<std::vector<domain::Author>> OpenAlexClient::FetchAuthorsSamplePage(
     int sample_size, int seed, int page, int per_page) {
   const std::string url =
       options_.base_url +
-      "/authors?filter=last_known_institutions.country_code:RU"
+      "/authors?filter=last_known_institutions.id:" + kSpbuId +
       "&per_page=" +
       std::to_string(per_page) + "&sample=" + std::to_string(sample_size) +
       "&seed=" + std::to_string(seed) + "&page=" + std::to_string(page) +
@@ -171,7 +171,7 @@ Result<std::vector<domain::Work>> OpenAlexClient::FetchWorksPage(
   const std::string url =
       options_.base_url +
       "/works?filter=authorships.author.id:" + UrlEncode(filter) +
-      "&select=id,title,publication_year,authorships,topics,primary_topic&per_page=" +
+      "&select=id,title,abstract_inverted_index,publication_year,authorships,topics,primary_topic&per_page=" +
       std::to_string(per_page) + "&page=" + std::to_string(page) +
       BuildQuerySuffix(options_);
   std::vector<domain::Work> works;

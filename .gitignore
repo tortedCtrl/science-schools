@@ -1,5 +1,6 @@
 .env
 .vscode/
 build/
+backend/models/
 graphify-out/*
 !graphify-out/graph.json

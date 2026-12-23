@@ -113,6 +113,8 @@ Result<Config> Config::Load() {
     config.backend_host = ReadValue<std::string>(json, "backend_host");
     config.backend_port = ReadValue<int>(json, "backend_port");
     config.frontend_port = ReadValue<std::string>(json, "frontend_port");
+    config.semantic_model_dir =
+        json.value("semantic_model_dir", std::string{});
 
     config.ingest_max_authors = ReadValue<int>(json, "ingest_max_authors");
     config.ingest_author_page_size =
@@ -195,6 +197,7 @@ Result<Config> Config::Load() {
     OverrideStringFromEnv(config.log_level, "LOG_LEVEL");
     OverrideStringFromEnv(config.backend_host, "BACKEND_HOST");
     OverrideStringFromEnv(config.frontend_port, "FRONTEND_PORT");
+    OverrideStringFromEnv(config.semantic_model_dir, "SEMANTIC_MODEL_DIR");
     OverrideIntFromEnv(config.db_pool_size, "DB_POOL_SIZE", 1, 128);
     OverrideIntFromEnv(config.backend_port, "BACKEND_PORT", 1, 65535);
 

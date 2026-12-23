@@ -879,3 +879,45 @@
 .info-toolbar .icon-btn:not(.icon-btn--wide) {
   flex: 0 0 auto;
 }
+.semantic-search {
+  margin-bottom: 20px;
+}
+
+.semantic-search ol {
+  margin: 0;
+  padding-inline-start: 1.4rem;
+}
+
+.semantic-search li + li {
+  margin-top: 0.6rem;
+}
+
+.semantic-search summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.semantic-authors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 0.875rem;
+}
+
+.semantic-authors button {
+  padding: 3px 7px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.semantic-authors button:hover,
+.semantic-authors button[aria-pressed="true"] {
+  background: #ffdb70;
+  color: #172033;
+}

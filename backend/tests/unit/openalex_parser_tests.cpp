@@ -15,6 +15,7 @@ namespace {
 using Json = nlohmann::json;
 using schools::Errc;
 using schools::openalex::ParseAuthors;
+using schools::openalex::ParseWorkRecord;
 using schools::openalex::ParseWorks;
 
 const std::string kAnnaId = "https://openalex.org/A1";
@@ -59,6 +60,19 @@ TEST_CASE("empty OpenAlex result arrays are successful empty pages") {
   CHECK(authors->empty());
   REQUIRE(works.has_value());
   CHECK(works->empty());
+}
+
+TEST_CASE("author parser prefers SPbU among multiple affiliations") {
+  const auto result{ParseAuthors(R"({"results":[{
+    "id":"A1",
+    "last_known_institutions":[
+      {"id":"I1","display_name":"Other"},
+      {"id":"https://openalex.org/I172901346","display_name":"St Petersburg University"}
+    ]
+  }]})")};
+  REQUIRE(result);
+  REQUIRE(result->size() == 1);
+  CHECK(result->front().institution_name == "St Petersburg University");
 }
 
 TEST_CASE("author parser preserves identifiers Unicode names and institution") {
@@ -144,6 +158,41 @@ TEST_CASE("work parser preserves publication metadata") {
   CHECK(result->at(0).year == 2025);
   CHECK(result->at(0).author_ids == std::vector<std::string>{kAnnaId});
   CHECK(result->at(0).topics.empty());
+}
+
+TEST_CASE("work parsers reconstruct repeated words in OpenAlex abstracts") {
+  Json work = WorkWithAuthor();
+  work["abstract_inverted_index"] = {{"Vision", Json::array({1, 3})},
+                                     {"Computer", Json::array({0})},
+                                     {"and", Json::array({2})}};
+
+  const auto api = ParseWorks(Page(Json::array({work})), {kAnnaId});
+  const auto snapshot = ParseWorkRecord(work);
+
+  REQUIRE(api.has_value());
+  REQUIRE(api->size() == 1);
+  CHECK(api->front().abstract == "Computer Vision and Vision");
+  REQUIRE(snapshot.has_value());
+  CHECK(snapshot->work.abstract == api->front().abstract);
+}
+
+TEST_CASE("work parser keeps publications without a usable abstract") {
+  Json work = WorkWithAuthor();
+  SECTION("missing") {}
+  SECTION("null") { work["abstract_inverted_index"] = nullptr; }
+  SECTION("invalid positions") {
+    work["abstract_inverted_index"] = {{"Word", Json::array({"zero"})}};
+  }
+  SECTION("duplicate positions") {
+    work["abstract_inverted_index"] = {{"First", Json::array({0})},
+                                       {"Second", Json::array({0})}};
+  }
+
+  const auto result = ParseWorks(Page(Json::array({work})), {kAnnaId});
+
+  REQUIRE(result.has_value());
+  REQUIRE(result->size() == 1);
+  CHECK(result->front().abstract.empty());
 }
 
 TEST_CASE(

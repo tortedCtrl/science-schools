@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 // src/components/SummaryPanel/SummaryPanel.types.ts
 import type { AlgorithmMode, GraphData } from '../../types';
 
@@ -21,5 +22,6 @@ export interface SummaryPanelProps {
   setVCap: (v: number) => void;
   onApply: () => void;
   loading: boolean;
+  semanticSearch: ReactNode;
   onTopicAuthorChoose: (authorId: number) => void;
 }

@@ -58,6 +58,7 @@ export function SummaryPanel({
   onApply,
   loading,
   onTopicAuthorChoose,
+  semanticSearch,
 }: SummaryPanelProps) {
   const generateSummary = useGenerateSummary();
   const [summary, setSummary] = useState('');
@@ -145,9 +146,12 @@ export function SummaryPanel({
       </button>
 
       <div className="sidebar-content summary-content">
+        <div className="filters-section" hidden={activeTab !== 'filters'}>
+          <h2>Поиск и фильтры</h2>
+          {semanticSearch}
+        </div>
         {activeTab === 'filters' && (
           <div className="filters-section">
-            <h2>Поиск и фильтры</h2>
 
             <div className="form-group">
               <label>Имя или ID объекта:</label>

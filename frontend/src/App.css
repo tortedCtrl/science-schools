@@ -879,3 +879,20 @@
 .info-toolbar .icon-btn:not(.icon-btn--wide) {
   flex: 0 0 auto;
 }
+.semantic-search {
+  margin-bottom: 20px;
+}
+
+.semantic-search ol {
+  margin: 0;
+  padding-inline-start: 1.4rem;
+}
+
+.semantic-search li + li {
+  margin-top: 0.6rem;
+}
+
+.semantic-search summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}

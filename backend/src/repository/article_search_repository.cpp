@@ -30,24 +30,134 @@ struct RankedCommunity {
   double best_similarity{0.0};
 };
 
+bool ValidVector(const std::array<float, 384>& vector) {
+  return std::ranges::all_of(
+             vector, [](float value) { return std::isfinite(value); }) &&
+         std::ranges::any_of(vector, [](float value) { return value != 0.0F; });
+}
+
 }  // namespace
+
+Status ArticleSearchRepository::EnsureVectorIndex() {
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+  try {
+    auto& sql = **session;
+    soci::transaction transaction{sql};
+    sql << "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public";
+    sql << "ALTER TABLE author_meta_articles ADD COLUMN IF NOT EXISTS "
+           "embedding vector(384)";
+    sql << "CREATE INDEX IF NOT EXISTS article_embedding_hnsw "
+           "ON author_meta_articles USING hnsw (embedding vector_cosine_ops) "
+           "WHERE embedding IS NOT NULL";
+    sql << "CREATE INDEX IF NOT EXISTS article_embedding_pending "
+           "ON author_meta_articles (id) WHERE embedding IS NULL "
+           "AND abstract_text ~ '\\S'";
+    transaction.commit();
+    return {};
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "initialize pgvector: {}", error.what());
+  }
+}
+
+Result<std::vector<ArticlePassage>> ArticleSearchRepository::PendingPassages(
+    const std::string& after) {
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+  try {
+    const soci::rowset<soci::row> rows =
+        ((**session).prepare
+             << "SELECT id, abstract_text FROM author_meta_articles "
+                "WHERE id > :after_id AND embedding IS NULL AND "
+                "abstract_text ~ '\\S' ORDER BY id LIMIT 32",
+         soci::use(after));
+    std::vector<ArticlePassage> passages{};
+    for (const soci::row& row : rows) {
+      passages.push_back({.article_id = row.get<std::string>(0),
+                          .abstract = row.get<std::string>(1)});
+    }
+    return passages;
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "read article passages: {}",
+                     error.what());
+  }
+}
+
+Status ArticleSearchRepository::StoreEmbedding(
+    const ArticlePassage& passage, const std::array<float, 384>& embedding) {
+  if (!ValidVector(embedding)) {
+    return MakeError(Errc::kInvalidArgument, "invalid article embedding");
+  }
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+  try {
+    const auto value = nlohmann::json(embedding).dump();
+    **session
+        << "UPDATE author_meta_articles SET embedding = CAST(:v AS vector) "
+           "WHERE id = :id AND abstract_text = :body AND embedding IS NULL",
+        soci::use(value), soci::use(passage.article_id),
+        soci::use(passage.abstract);
+    return {};
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "store article embedding: {}",
+                     error.what());
+  }
+}
 
 Result<std::vector<SimilarArticle>>
 ArticleSearchRepository::FindSimilarArticles(
     const std::array<float, 384>& query_embedding, std::size_t limit) {
-  // TODO #86: search the article vector index using query_embedding and
-  // return up to limit articles ordered by similarity.
-  static_cast<void>(query_embedding);
-  static_cast<void>(limit);
-  return MakeError(Errc::kNotImplemented,
-                   "article vector search is not implemented");
+  if (limit == 0) {
+    return std::vector<SimilarArticle>{};
+  }
+  if (!ValidVector(query_embedding) || limit > 1000) {
+    return MakeError(Errc::kInvalidArgument, "invalid query vector or limit");
+  }
+  auto session = database_.Acquire();
+  if (!session) {
+    return std::unexpected(session.error());
+  }
+  try {
+    auto& sql = **session;
+    soci::transaction transaction{sql};
+    // pgvector defaults to 40 candidates, fewer than the API requests.
+    sql << "SET LOCAL hnsw.ef_search = " +
+               std::to_string(std::max(limit, std::size_t{40}));
+    const auto value = nlohmann::json(query_embedding).dump();
+    const auto count = static_cast<int>(limit);
+    const soci::rowset<soci::row> rows = (sql.prepare << R"sql(
+          SELECT id, title, abstract_text, embedding <=> CAST(:v AS vector) AS distance
+          FROM author_meta_articles
+          WHERE embedding IS NOT NULL
+          ORDER BY distance LIMIT :count
+        )sql",
+                                          soci::use(value), soci::use(count));
+    std::vector<SimilarArticle> matches{};
+    for (const soci::row& row : rows) {
+      matches.push_back({.article_id = row.get<std::string>(0),
+                         .similarity = 1.0 - row.get<double>(3),
+                         .title = row.get<std::string>(1),
+                         .abstract = row.get<std::string>(2)});
+    }
+    transaction.commit();
+    return matches;
+  } catch (const std::exception& error) {
+    return MakeError(Errc::kDatabase, "search article embeddings: {}",
+                     error.what());
+  }
 }
 
 Result<std::vector<MatchedCommunity>> ArticleSearchRepository::MapToCommunities(
     std::span<const SimilarArticle> articles, std::string_view algorithm) {
-  if (algorithm != "leiden" && algorithm != "bigclam") {
+  if (algorithm != "leiden" && algorithm != "bigclam" && algorithm != "graphchi") {
     return MakeError(Errc::kInvalidArgument,
-                     "algorithm must be leiden or bigclam");
+                     "algorithm must be leiden, bigclam or graphchi");
   }
 
   std::map<domain::ArticleId, double> article_scores;

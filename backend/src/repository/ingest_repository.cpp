@@ -281,6 +281,7 @@ std::string SerializeSnapshotWork(const openalex::ParsedWork& record) {
   }
   return nlohmann::json{
       {"id", record.work.openalex_id}, {"title", record.work.title},
+      {"abstract", record.work.abstract},
       {"year", record.work.year}, {"authors", std::move(authors)},
       {"topics", std::move(topics)}}.dump();
 }
@@ -561,8 +562,9 @@ void InsertSnapshotAuthorsAndArticles(soci::session& sql) {
   sql << "ANALYZE snapshot_links";
 
   sql << R"sql(
-      INSERT INTO author_meta_articles (id, title, year)
-      SELECT work_id, LEFT(work->>'title', 512), (work->>'year')::integer
+      INSERT INTO author_meta_articles (id, title, abstract_text, year)
+      SELECT work_id, LEFT(work->>'title', 512),
+             COALESCE(work->>'abstract', ''), (work->>'year')::integer
       FROM snapshot_works
       WHERE EXISTS (SELECT 1 FROM snapshot_links WHERE article_id = work_id)
       )sql";

@@ -61,13 +61,14 @@ RUN --mount=type=cache,target=/root/.ccache \
         -DSTATIC_RUNTIME=ON \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-    && cmake --build build \
-    && find /usr/local /usr -name 'libgomp.so.1' -exec cp {} /tmp/libgomp.so.1 \; -quit
+    && cmake --build build --parallel 2 \
+    && cp "$(gcc -print-file-name=libgomp.so.1)" /tmp/libgomp.so.1 \
+    && cp "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/libsentencepiece.so.0" /tmp/libsentencepiece.so.0
 
 # Образ для исполнения
 FROM gcr.io/distroless/cc-debian12 AS runtime
 
-COPY --from=builder /tmp/libgomp.so.1 /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /tmp/libgomp.so.1 /usr/local/lib/
 COPY --from=builder /opt/snap/examples/bigclam/bigclam /usr/local/bin/bigclam
 
 USER nonroot
@@ -75,7 +76,7 @@ USER nonroot
 COPY --from=builder /src/build/graphchi_worker /usr/local/bin/graphchi_worker
 COPY --from=builder /src/build/backend_server /usr/local/bin/backend_server
 COPY --from=builder /src/build/_deps/onnxruntime_sdk-src/lib/libonnxruntime.so.1.32.0 /usr/local/lib/libonnxruntime.so.1
-COPY --from=builder /usr/lib/x86_64-linux-gnu/libsentencepiece.so.0 /usr/lib/x86_64-linux-gnu/libsentencepiece.so.0
+COPY --from=builder /tmp/libsentencepiece.so.0 /usr/local/lib/libsentencepiece.so.0
 COPY --from=builder /opt/models/e5 /opt/models/e5
 COPY --from=builder /src/config.json /etc/science-schools/config.json
 ENV CONFIG_PATH=/etc/science-schools/config.json

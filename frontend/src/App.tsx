@@ -17,9 +17,11 @@ import {
 import { useBigClamCommunities } from './hooks/useBigClamCommunities';
 import { useDrilldownColors } from './hooks/useDrilldownColors';
 import { useHotkeys } from './hooks/useHotkeys';
+import { useSemanticSearch } from './hooks/useSemanticSearch';
 import { useNodeCanvasObject } from './hooks/useNodeCanvasObject';
 import { SummaryPanel } from './components/SummaryPanel/SummaryPanel';
 import type { LeftTab } from './components/SummaryPanel/SummaryPanel.types';
+import { SemanticSearch } from './components/SemanticSearch';
 import { InfoPanel } from './components/InfoPanel/InfoPanel';
 import { GraphView } from './components/GraphView/GraphView';
 import type { ForceGraphHandle } from './components/GraphView/GraphView.types';
@@ -55,6 +57,17 @@ export default function App() {
   const fetchGraphChiData = useGraph('graphchi');
 
   const [algorithmMode, setAlgorithmMode] = useState<AlgorithmMode>('bigclam');
+
+  const semanticSearch = useSemanticSearch(algorithmMode);
+  const clearSemanticSearch = semanticSearch.clear;
+  const semanticResult = semanticSearch.state.status === 'ready'
+    ? semanticSearch.state.result
+    : null;
+  const semanticAuthorIds = useMemo(() => new Set(
+    semanticResult?.communities.flatMap((community) =>
+      community.matched_author_ids.map(String)
+    )
+  ), [semanticResult]);
 
   const [searchName, setSearchName] = useState('');
   const [searchDepth, setSearchDepth] = useState(1);
@@ -117,7 +130,7 @@ export default function App() {
     selectedCommunityId
   );
   const displayedMemberships =
-    topicNeighborhoodMemberships ??
+    (semanticAuthorIds.size === 0 ? topicNeighborhoodMemberships : null) ??
     (algorithmMode !== 'leiden' ? memberships : EMPTY_MEMBERSHIPS);
 
   const bigClamCommunities = useBigClamCommunities(rawGraph, memberships);
@@ -195,6 +208,8 @@ export default function App() {
   }, [fetchLeidenData]);
 
   const switchAlgorithmMode = useCallback((mode: AlgorithmMode) => {
+    if (mode === algorithmMode) return;
+    clearSemanticSearch();
     setAlgorithmMode((prev) => {
       if (prev === mode) return prev;
       setTopicNeighborhood(null);
@@ -204,7 +219,7 @@ export default function App() {
       setMainSearchNodeId(null);
       return mode;
     });
-  }, []);
+  }, [algorithmMode, clearSemanticSearch]);
 
   useEffect(() => {
     let isMounted = true;
@@ -299,7 +314,11 @@ export default function App() {
 
   const limited = useMemo(() => {
     let source: GraphData;
-    if (topicNeighborhood !== null) {
+    if (semanticAuthorIds.size > 0) {
+      source = algorithmMode === 'bigclam' ? rawGraph
+        : algorithmMode === 'leiden' ? fullGraphData
+          : graphData;
+    } else if (topicNeighborhood !== null) {
       source = topicNeighborhood;
     } else if (algorithmMode !== 'graphchi' && drilldownGraph !== null) {
       source = drilldownGraph;
@@ -308,6 +327,11 @@ export default function App() {
     } else {
       source = graphData;
     }
+    if (semanticAuthorIds.size > 0) {
+      const matched = source.nodes.filter((node) => semanticAuthorIds.has(String(node.id)));
+      const others = source.nodes.filter((node) => !semanticAuthorIds.has(String(node.id)));
+      source = { nodes: [...matched, ...others], links: source.links };
+    }
     const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
     return limitGraph(source, Math.min(cap, MAX_DISPLAYED_NODES));
   }, [
@@ -315,11 +339,18 @@ export default function App() {
     topicNeighborhood,
     drilldownGraph,
     bigClamCommunities,
+    rawGraph,
+    fullGraphData,
+    semanticAuthorIds,
     graphData,
     vCap,
   ]);
 
   const displayLimited = limited;
+  const visibleSemanticAuthorCount = useMemo(
+    () => limited.data.nodes.filter((node) => semanticAuthorIds.has(String(node.id))).length,
+    [limited, semanticAuthorIds]
+  );
 
   const visibleCommunityIds = useMemo(() => {
     const ids: string[] = [];
@@ -654,6 +685,7 @@ export default function App() {
   };
 
   const backToCommunities = useCallback(() => {
+    clearSemanticSearch();
     setDrilldownCommunityIds(null);
     setDrilldownActive(false);
     setAlgorithmMode('bigclam');
@@ -662,7 +694,7 @@ export default function App() {
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
-  }, []);
+  }, [clearSemanticSearch]);
 
   // downloadGraph объявлен до useHotkeys, чтобы не было «used before declaration».
   const downloadGraph = useCallback(async () => {
@@ -746,7 +778,9 @@ export default function App() {
   );
 
   const onEscape = useCallback(() => {
-    if (drilldownActive || (drilldownCommunityIds?.length ?? 0) > 0) {
+    if (semanticSearch.state.status !== 'idle') {
+      clearSemanticSearch();
+    } else if (drilldownActive || (drilldownCommunityIds?.length ?? 0) > 0) {
       backToCommunities();
     } else if (highlightedNodeIds.size > 0) {
       setHighlightedNodeIds(new Set());
@@ -756,6 +790,8 @@ export default function App() {
     drilldownCommunityIds,
     highlightedNodeIds,
     backToCommunities,
+    clearSemanticSearch,
+    semanticSearch.state.status,
   ]);
 
   const toggleRightPanel = useCallback(() => {
@@ -794,6 +830,7 @@ export default function App() {
   const nodeCanvasObject = useNodeCanvasObject({
     algorithmMode,
     highlightedNodeIds,
+    semanticAuthorIds,
     mainSearchNodeId,
     communityColorMap,
     drilldownColors,
@@ -820,6 +857,13 @@ export default function App() {
         onApply={applyFiltersAndSearch}
         loading={loading}
         onTopicAuthorChoose={handleTopicAuthorChoose}
+        semanticSearch={
+          <SemanticSearch
+            {...semanticSearch}
+            visibleAuthorCount={visibleSemanticAuthorCount}
+            matchedAuthorCount={semanticAuthorIds.size}
+          />
+        }
       />
 
       <div className="graph-stage">

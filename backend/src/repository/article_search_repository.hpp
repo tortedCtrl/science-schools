@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -14,9 +15,16 @@ namespace schools::repository {
 
 class Database;
 
+struct ArticlePassage {
+  domain::ArticleId article_id{};
+  std::string abstract{};
+};
+
 struct SimilarArticle {
   domain::ArticleId article_id;
   double similarity{0.0};
+  std::string title{};
+  std::string abstract{};
 };
 
 struct MatchedCommunity {
@@ -28,6 +36,11 @@ struct MatchedCommunity {
 class ArticleSearchRepository {
  public:
   explicit ArticleSearchRepository(Database& database) : database_{database} {}
+
+  Status EnsureVectorIndex();
+  Result<std::vector<ArticlePassage>> PendingPassages(const std::string& after = {});
+  Status StoreEmbedding(const ArticlePassage& passage,
+                        const std::array<float, 384>& embedding);
 
   Result<std::vector<SimilarArticle>> FindSimilarArticles(
       const std::array<float, 384>& query_embedding, std::size_t limit);

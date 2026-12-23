@@ -141,7 +141,7 @@ jobs:
           - suite: integration
             build_unit: "OFF"
             build_integration: "ON"
-            postgres_image: postgres:16-bookworm
+            postgres_image: pgvector/pgvector:pg16
     container:
       image: gcc:15.1-bookworm
     services:

@@ -3,6 +3,8 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -39,9 +41,10 @@ void HandleSemanticSearch(const httplib::Request& request,
   }
 
   const std::string algorithm = request.get_param_value("algorithm");
-  if (algorithm != "leiden" && algorithm != "bigclam") {
+  if (algorithm != "leiden" && algorithm != "bigclam" &&
+      algorithm != "graphchi") {
     SendJson(response, 400,
-             R"({"error":"algorithm must be leiden or bigclam"})");
+             R"({"error":"algorithm must be leiden, bigclam or graphchi"})");
     return;
   }
 
@@ -52,6 +55,18 @@ void HandleSemanticSearch(const httplib::Request& request,
     SendJson(response, 400,
              R"({"error":"q must contain 1 to 1024 bytes of text"})");
     return;
+  }
+  double min_similarity{-1.0};
+  if (request.has_param("min_similarity")) {
+    const auto text = request.get_param_value("min_similarity");
+    const auto* end = text.data() + text.size();
+    const auto [ptr, error] = std::from_chars(text.data(), end, min_similarity);
+    if (error != std::errc{} || ptr != end || !std::isfinite(min_similarity) ||
+        min_similarity < -1.0 || min_similarity > 1.0) {
+      SendJson(response, 400,
+               R"({"error":"min_similarity must be between -1 and 1"})");
+      return;
+    }
   }
   if (embedder == nullptr) {
     SendJson(response, 503, R"({"error":"semantic model is unavailable"})");
@@ -70,20 +85,18 @@ void HandleSemanticSearch(const httplib::Request& request,
     return;
   }
 
-  const auto articles =
+  auto articles =
       article_search.FindSimilarArticles(*embedding, kCandidateArticles);
   if (!articles) {
-    if (articles.error().code == Errc::kNotImplemented) {
-      SendJson(response, 501,
-               R"({"error":"semantic article search is not implemented"})");
-    } else {
-      spdlog::error("Semantic article search failed: {}",
-                    articles.error().message);
-      SendJson(response, 500, R"({"error":"semantic article search failed"})");
-    }
+    spdlog::error("Semantic article search failed: {}",
+                  articles.error().message);
+    SendJson(response, 500, R"({"error":"semantic article search failed"})");
     return;
   }
 
+  std::erase_if(*articles, [min_similarity](const auto& article) {
+    return article.similarity < min_similarity;
+  });
   const auto communities =
       article_search.MapToCommunities(*articles, algorithm);
   if (!communities) {
@@ -95,7 +108,14 @@ void HandleSemanticSearch(const httplib::Request& request,
 
   nlohmann::json result{{"algorithm", algorithm},
                         {"total_communities", communities->size()},
+                        {"articles", nlohmann::json::array()},
                         {"communities", nlohmann::json::array()}};
+  for (const auto& article : *articles) {
+    result["articles"].push_back({{"article_id", article.article_id},
+                                  {"title", article.title},
+                                  {"abstract", article.abstract},
+                                  {"similarity", article.similarity}});
+  }
   const auto count = std::min(communities->size(), kMaxCommunityResults);
   for (std::size_t index{0}; index < count; ++index) {
     const repository::MatchedCommunity& community = communities->at(index);

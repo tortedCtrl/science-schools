@@ -65,7 +65,7 @@ TEST_CASE("semantic search reports an unavailable model") {
         std::string::npos);
 }
 
-TEST_CASE("semantic search reaches the article search placeholder") {
+TEST_CASE("semantic search reports an unopened database") {
   const char* model_directory = std::getenv("SCIENCE_E5_MODEL_DIR");
   if (model_directory == nullptr) {
     SKIP("Set SCIENCE_E5_MODEL_DIR to run the real model test");
@@ -84,6 +84,21 @@ TEST_CASE("semantic search reaches the article search placeholder") {
   schools::api::HandleSemanticSearch(request, response, model->get(),
                                      article_search);
 
-  CHECK(response.status == 501);
-  CHECK(response.body.find("not implemented") != std::string::npos);
+  CHECK(response.status == 500);
+  CHECK(response.body.find("semantic article search failed") != std::string::npos);
+}
+
+TEST_CASE("semantic search validates the similarity threshold before inference") {
+  schools::repository::Database database{};
+  schools::repository::ArticleSearchRepository search{database};
+  for (const auto* threshold : {"", "nan", "1.1", "-1.1", "0.8junk"}) {
+    httplib::Request request{};
+    request.params.emplace("q", "medical imaging");
+    request.params.emplace("algorithm", "graphchi");
+    request.params.emplace("min_similarity", threshold);
+    httplib::Response response{};
+    schools::api::HandleSemanticSearch(request, response, nullptr, search);
+    CHECK(response.status == 400);
+    CHECK(response.body.find("min_similarity") != std::string::npos);
+  }
 }

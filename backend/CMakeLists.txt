@@ -39,10 +39,17 @@ find_package(ZLIB REQUIRED)
 include(FetchContent)
 set(ONNXRUNTIME_ROOT "" CACHE PATH "Path to the ONNX Runtime C++ SDK")
 if(NOT ONNXRUNTIME_ROOT)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        set(ort_arch aarch64)
+        set(ort_hash 81a46251dd90da4122f4b9ceb4433f836fbc79ee1eddffca7c09033af81a1939)
+    else()
+        set(ort_arch x64)
+        set(ort_hash bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503)
+    endif()
     FetchContent_Declare(
         onnxruntime_sdk
-        URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz
-        URL_HASH SHA256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
+        URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-${ort_arch}-1.32.0.tgz
+        URL_HASH SHA256=${ort_hash}
     )
     FetchContent_MakeAvailable(onnxruntime_sdk)
     set(ONNXRUNTIME_ROOT "${onnxruntime_sdk_SOURCE_DIR}")

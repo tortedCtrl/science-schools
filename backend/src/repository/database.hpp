@@ -1,36 +1,42 @@
 #pragma once
-
-#include <soci/postgresql/soci-postgresql.h>
-#include <soci/soci.h>
-
-#include <cstddef>
-#include <memory>
-#include <optional>
-#include <string_view>
-
+#include <nlohmann/json.hpp>
 #include "common/error.hpp"
 
 namespace schools::repository {
-
-// Thread-safe SOCI connection pool. Repositories lease a session for the
-// duration of one operation; httplib handles requests on many threads, so a
-// single shared soci::session would be a data race.
+using Json = nlohmann::json;
 class Database {
  public:
-  Database() = default;
-  ~Database() = default;
-
-  Database(const Database&) = delete;
-  Database& operator=(const Database&) = delete;
-  Database(Database&&) = delete;
-  Database& operator=(Database&&) = delete;
-
-  Status Open(std::string_view connection_string, int pool_size);
-
-  Result<std::unique_ptr<soci::session>> Acquire();
-
- private:
-  std::optional<soci::connection_pool> pool_;
+  Status Open(std::string_view connection, int pool_size);
+  std::string url;
+  std::string password;
 };
 
-}  // namespace schools::repository
+class Transaction {
+ public:
+  explicit Transaction(Database& db) : db_(db) {}
+  Transaction(const Transaction&) = delete;
+  ~Transaction();
+  Json Run(std::string_view statement, const Json& parameters = Json::object());
+  void Commit();
+ private:
+  Database& db_;
+  std::string path_;
+};
+template<class T, class Function>
+Result<T> Execute(Database& db, Function f) {
+  try {
+    Transaction tx(db);
+    if constexpr (std::is_void_v<T>) {
+      f(tx);
+      tx.Commit();
+      return {};
+    } else {
+      auto value = f(tx);
+      tx.Commit();
+      return value;
+    }
+  } catch (const std::exception& e) {
+    return MakeError(Errc::kDatabase, "Neo4j: {}", e.what());
+  }
+}
+}

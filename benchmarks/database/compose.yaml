@@ -1,0 +1,38 @@
+name: schools-bfs-lab
+services:
+  pg:
+    image: postgres:16
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+  neo:
+    image: neo4j:5.26.0-community
+    environment:
+      NEO4J_AUTH: none
+      NEO4J_server_memory_heap_initial__size: 512M
+      NEO4J_server_memory_heap_max__size: 2G
+      NEO4J_server_memory_pagecache_size: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -a bolt://localhost:7687 'RETURN 1' >/dev/null"]
+      interval: 8s
+      timeout: 20s
+      retries: 45
+  bench:
+    build: .
+    depends_on:
+      pg:
+        condition: service_healthy
+      neo:
+        condition: service_healthy
+    environment:
+      VERTICES: ${VERTICES:-10000}
+      SEED: ${SEED:-42}
+    volumes:
+      - ./results:/out
+networks:
+  default:
+    internal: true

@@ -1,42 +1,56 @@
 #include "repository/database.hpp"
-
-#include <algorithm>
-#include <cstddef>
-#include <exception>
-#include <string>
+#include <httplib.h>
+#include <cstdlib>
 
 namespace schools::repository {
-
-Status Database::Open(std::string_view connection_string, int pool_size) {
-  if (pool_.has_value()) {
-    return MakeError(Errc::kInternal, "database is already open");
-  }
-
-  const std::size_t size = static_cast<std::size_t>(std::max(pool_size, 1));
-  try {
-    pool_.emplace(size);
-    for (std::size_t index = 0; index < size; ++index) {
-      pool_->at(index).open(soci::postgresql, std::string(connection_string));
-    }
-    return {};
-  } catch (const std::exception& error) {
-    pool_.reset();
-    return MakeError(Errc::kDatabase, "open PostgreSQL connection pool: {}",
-                     error.what());
-  }
+Status Database::Open(std::string_view connection, int) {
+  url = connection;
+  const auto* secret = std::getenv("NEO4J_PASSWORD");
+  if (!secret || !*secret) return MakeError(Errc::kInvalidArgument,"missing NEO4J_PASSWORD");
+  password = secret;
+  return {};
 }
-
-Result<std::unique_ptr<soci::session>> Database::Acquire() {
-  if (!pool_.has_value()) {
-    return MakeError(Errc::kDatabase, "database is not open");
-  }
-
-  try {
-    return std::make_unique<soci::session>(*pool_);
-  } catch (const std::exception& error) {
-    return MakeError(Errc::kDatabase, "acquire PostgreSQL connection: {}",
-                     error.what());
-  }
+namespace {
+Json Post(Database& db, const std::string& path, const Json& statements) {
+  httplib::Client client(db.url);
+  client.set_basic_auth("neo4j",db.password);
+  client.set_connection_timeout(10,0);
+  client.set_read_timeout(600,0);
+  auto res = client.Post(path,Json{{"statements",statements}}.dump(),"application/json");
+  if (!res) throw std::runtime_error(httplib::to_string(res.error()));
+  if (res->status != 200 && res->status != 201)
+    throw std::runtime_error("HTTP "+std::to_string(res->status));
+  auto body = Json::parse(res->body);
+  if (!body.at("errors").empty())
+    throw std::runtime_error(body["errors"][0].at("message").get<std::string>());
+  return body;
 }
-
-}  // namespace schools::repository
+}
+Json Transaction::Run(std::string_view query, const Json& params) {
+  auto body = Post(db_,path_.empty()?"/db/neo4j/tx":path_,
+      Json::array({Json{{"statement",query},{"parameters",params}}}));
+  if (path_.empty()) {
+    auto link = body.at("commit").get<std::string>();
+    auto start = link.find("/db/neo4j/tx/");
+    if (start==std::string::npos || !link.ends_with("/commit"))
+      throw std::runtime_error("invalid transaction URL");
+    path_ = link.substr(start,link.size()-start-7);
+  }
+  Json rows=Json::array();
+  for (auto& item:body.at("results").at(0).at("data"))
+    rows.push_back(std::move(item.at("row")));
+  return rows;
+}
+void Transaction::Commit() {
+  if (!path_.empty()) Post(db_,path_+"/commit",Json::array());
+  path_.clear();
+}
+Transaction::~Transaction() {
+  if (path_.empty()) return;
+  try {
+    httplib::Client client(db_.url);
+    client.set_basic_auth("neo4j",db_.password);
+    client.Delete(path_);
+  } catch (...) {}
+}
+}

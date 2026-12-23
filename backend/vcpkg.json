@@ -6,12 +6,6 @@
     "curl",
     "nlohmann-json",
     "cpp-httplib",
-    "spdlog",
-    {
-      "name": "soci",
-      "features": [
-        "postgresql"
-      ]
-    }
+    "spdlog"
   ]
 }

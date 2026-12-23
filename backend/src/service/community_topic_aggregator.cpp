@@ -18,6 +18,8 @@ const char* AlgorithmName(domain::CommunityAlgorithm algorithm) {
       return "leiden";
     case domain::CommunityAlgorithm::kBigClam:
       return "bigclam";
+    case domain::CommunityAlgorithm::kGraphChi:
+      return "graphchi";
   }
   return "unknown";
 }

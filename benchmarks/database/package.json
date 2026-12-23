@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "neo4j-driver": "^5.28.3",
+    "pg": "^8.23.1"
+  }
+}

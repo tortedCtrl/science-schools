@@ -3,13 +3,18 @@ add_library(backend_core STATIC)
 target_sources(
     backend_core
     PRIVATE
+    graph_engine/neighborhood_bfs.cpp
+    service/community_topic_aggregator.cpp
     api/routes.cpp
     common/config.cpp
     common/rate_limiter.cpp
     common/url.cpp
     graph_engine/leiden_wrapper.cpp
+    graph_engine/graphchi_wrapper.cpp
     openalex/client.cpp
     openalex/parser.cpp
+    openalex/snapshot_manifest.cpp
+    openalex/snapshot_reader.cpp
     repository/author_repository.cpp
     repository/community_repository.cpp
     repository/database.cpp
@@ -17,9 +22,10 @@ target_sources(
     repository/ingest_repository.cpp
     repository/schema.cpp
     service/ingest_service.cpp
-    service/community_topic_aggregator.cpp
+    service/openalex_ingest_source.cpp
     service/query_service.cpp
     graph_engine/bigclam_wrapper.cpp
+    service/ai_service.cpp
 )
 
 target_include_directories(
@@ -32,12 +38,18 @@ target_link_libraries(
     backend_core
     PUBLIC
         fmt::fmt
+        nlohmann_json::nlohmann_json
         spdlog::spdlog
-        SOCI::SOCI
         httplib::httplib
+        anyanylib
 
     PRIVATE
         CURL::libcurl
-        nlohmann_json::nlohmann_json
+        ZLIB::ZLIB
         gve_leiden
+        snap_bigclam_bridge
 )
+
+add_dependencies(backend_core graphchi_worker)
+set_source_files_properties(graph_engine/graphchi_wrapper.cpp PROPERTIES
+    COMPILE_DEFINITIONS "GRAPHCHI_WORKER_PATH=\"$<TARGET_FILE:graphchi_worker>\"")

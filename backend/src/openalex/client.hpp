@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,7 +33,8 @@ class OpenAlexClient {
 
   OpenAlexClient(ClientOptions options, RateLimiter& limiter);
 
-  Result<std::vector<domain::Author>> FetchAuthorsPage(int page, int per_page);
+  Result<std::vector<domain::Author>> FetchAuthorsSamplePage(
+      int sample_size, int seed, int page, int per_page);
 
   Result<std::vector<domain::Work>> FetchWorksPage(
       std::span<const std::string> author_ids,
@@ -40,7 +42,9 @@ class OpenAlexClient {
       int per_page);
 
  private:
-  [[nodiscard]] Result<std::string> Get(std::string_view url);
+  [[nodiscard]] Status Get(
+      std::string_view url,
+      const std::function<Status(std::string_view)>& consume_response);
   [[nodiscard]] Result<Response> Perform(std::string_view url) const;
 
   ClientOptions options_;

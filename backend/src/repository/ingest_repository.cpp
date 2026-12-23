@@ -1,270 +1,130 @@
 #include "repository/ingest_repository.hpp"
-
-#include <soci/soci.h>
-
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
-#include <exception>
-#include <limits>
-#include <span>
-#include <string>
-#include <vector>
-
-#include "repository/bulk_insert.hpp"
+#include "repository/community_write.hpp"
+#include "service/community_topic_aggregator.hpp"
+#include <fstream>
+#include <unordered_set>
+#include <cstdlib>
 
 namespace schools::repository {
+using namespace domain;
 namespace {
-
-void InsertAuthors(soci::session& sql,
-                   std::span<const domain::Author> authors) {
-  std::vector<std::int32_t> ids;
-  std::vector<std::string> openalex_ids;
-  std::vector<std::string> names;
-  std::vector<std::string> institutions;
-  ids.reserve(authors.size());
-  openalex_ids.reserve(authors.size());
-  names.reserve(authors.size());
-  institutions.reserve(authors.size());
-
-  std::int32_t id{0};
-  for (const domain::Author& author : authors) {
-    ids.push_back(id);
-    ++id;
-    openalex_ids.push_back(author.openalex_id);
-    names.push_back(author.name);
-    institutions.push_back(author.institution_name);
-  }
-
-  for (std::size_t offset = 0; offset < ids.size(); offset += kBulkChunkSize) {
-    const std::size_t end = std::min(offset + kBulkChunkSize, ids.size());
-    auto id_chunk = Slice(ids, offset, end);
-    auto openalex_chunk = Slice(openalex_ids, offset, end);
-    auto name_chunk = Slice(names, offset, end);
-    auto institution_chunk = Slice(institutions, offset, end);
-    soci::statement statement =
-        (sql.prepare << "INSERT INTO authors "
-                        "(id, openalex_id, name, institution_name) "
-                        "VALUES (:id, :openalex_id, :name, :institution_name) "
-                        "ON CONFLICT DO NOTHING",
-         soci::use(id_chunk), soci::use(openalex_chunk), soci::use(name_chunk),
-         soci::use(institution_chunk));
-    statement.execute(true);
-  }
+void Clear(Transaction& tx) {
+  tx.Run("MATCH (n) WHERE n:Author OR n:Article OR n:Topic OR n:Run OR n:Cluster OR n:ScienceState DETACH DELETE n");
 }
-
-Status InsertEdges(soci::session& sql, std::span<const domain::Edge> edges) {
-  std::vector<std::int32_t> sources;
-  std::vector<std::int32_t> targets;
-  std::vector<std::int32_t> weights;
-  sources.reserve(edges.size());
-  targets.reserve(edges.size());
-  weights.reserve(edges.size());
-  for (const domain::Edge& edge : edges) {
-    if (edge.weight < 0 ||
-        edge.weight > std::numeric_limits<std::int32_t>::max()) {
-      return MakeError(Errc::kInvalidArgument,
-                       "edge weight {} is outside the database range",
-                       edge.weight);
-    }
-    sources.push_back(edge.source);
-    targets.push_back(edge.target);
-    weights.push_back(static_cast<std::int32_t>(edge.weight));
+void Store(Transaction& tx,std::span<const Author> authors,std::span<const Edge> edges,
+           std::span<const Article> articles,std::span<const AuthorArticle> links) {
+  Clear(tx);
+  Batch(tx,R"(UNWIND $rows AS row CREATE (:Author {id:row[0],openalex:row[1],name:row[2],org:row[3]}))",
+    authors,[](auto& a,auto id){return Json::array({id,a.openalex_id,a.name,a.institution_name.empty()?Json(nullptr):Json(a.institution_name)});});
+  Batch(tx,R"(UNWIND $rows AS row CREATE (:Article {id:row[0],title:row[1],year:row[2]}))",
+    articles,[](auto& w,auto){return Json::array({w.openalex_id,w.title,w.year});});
+  Batch(tx,R"(UNWIND $rows AS row MATCH (a:Author {id:row[0]}),(w:Article {id:row[1]})
+    MERGE (a)-[:WROTE]->(w))",links,[](auto& l,auto){return Json::array({l.author_id,l.article_id});});
+  Json topics=Json::array();
+  auto flush=[&]{
+    if (topics.empty()) return;
+    tx.Run(R"(UNWIND $rows AS row MATCH (w:Article {id:row[0]})
+      MERGE (t:Topic {id:row[1]}) SET t.name=row[2]
+      MERGE (w)-[s:HAS_TOPIC]->(t) SET s.score=row[3],s.payload=row[4])",{{"rows",topics}});
+    topics.clear();
+  };
+  for (auto& w:articles) for (auto& t:w.topics) {
+    if (t.topic_id.empty()) continue;
+    auto payload=Json::array({t.topic_id,t.name,t.score,t.is_primary,t.subfield.id,t.subfield.name,
+                              t.field.id,t.field.name,t.domain.id,t.domain.name});
+    topics.push_back(Json::array({w.openalex_id,t.topic_id,t.name,t.score,payload.dump()}));
+    if (topics.size()==2000) flush();
   }
-
-  for (std::size_t offset = 0; offset < sources.size();
-       offset += kBulkChunkSize) {
-    const std::size_t end = std::min(offset + kBulkChunkSize, sources.size());
-    auto source_chunk = Slice(sources, offset, end);
-    auto target_chunk = Slice(targets, offset, end);
-    auto weight_chunk = Slice(weights, offset, end);
-    soci::statement statement =
-        (sql.prepare << "INSERT INTO coauthorship_edges "
-                        "(source_author_id, target_author_id, weight) "
-                        "VALUES (:source, :target, :weight) "
-                        "ON CONFLICT DO NOTHING",
-         soci::use(source_chunk), soci::use(target_chunk),
-         soci::use(weight_chunk));
-    statement.execute(true);
+  flush();
+  if (edges.empty()) {
+    tx.Run(R"(MATCH (a:Author)-[:WROTE]->(w:Article)<-[:WROTE]-(b:Author)
+      WHERE a.id<b.id WITH a,b,count(w) AS weight CREATE (a)-[:COAUTHOR {weight:weight}]->(b))");
+  } else {
+    Batch(tx,R"(UNWIND $rows AS row MATCH (a:Author {id:row[0]}),(b:Author {id:row[1]})
+      CREATE (a)-[:COAUTHOR {weight:row[2]}]->(b))",edges,
+      [](auto& e,auto){return Json::array({e.source,e.target,e.weight});});
   }
-  return {};
+  tx.Run(R"(MATCH (a:Author) OPTIONAL MATCH (a)-[e:COAUTHOR]-()
+    WITH a,count(e) AS n,sum(e.weight) AS degree SET a.degree=degree,a.collaborators=n)");
 }
-
-void InsertArticles(soci::session& sql,
-                    std::span<const domain::Article> articles) {
-  std::vector<std::string> ids;
-  std::vector<std::string> titles;
-  std::vector<std::int32_t> years;
-  ids.reserve(articles.size());
-  titles.reserve(articles.size());
-  years.reserve(articles.size());
-  for (const domain::Article& article : articles) {
-    ids.push_back(article.openalex_id);
-    titles.push_back(article.title);
-    years.push_back(article.year);
-  }
-
-  for (std::size_t offset = 0; offset < ids.size(); offset += kBulkChunkSize) {
-    const std::size_t end = std::min(offset + kBulkChunkSize, ids.size());
-    auto id_chunk = Slice(ids, offset, end);
-    auto title_chunk = Slice(titles, offset, end);
-    auto year_chunk = Slice(years, offset, end);
-    soci::statement statement =
-        (sql.prepare << "INSERT INTO author_meta_articles (id, title, year) "
-                        "VALUES (:id, :title, :year) "
-                        "ON CONFLICT DO NOTHING",
-         soci::use(id_chunk), soci::use(title_chunk), soci::use(year_chunk));
-    statement.execute(true);
-  }
-}
-
-void InsertAuthorArticles(soci::session& sql,
-                          std::span<const domain::AuthorArticle> links) {
-  std::vector<std::int32_t> author_ids;
-  std::vector<std::string> article_ids;
-  author_ids.reserve(links.size());
-  article_ids.reserve(links.size());
-  for (const domain::AuthorArticle& link : links) {
-    author_ids.push_back(link.author_id);
-    article_ids.push_back(link.article_id);
-  }
-
-  for (std::size_t offset = 0; offset < author_ids.size();
-       offset += kBulkChunkSize) {
-    const std::size_t end =
-        std::min(offset + kBulkChunkSize, author_ids.size());
-    auto author_chunk = Slice(author_ids, offset, end);
-    auto article_chunk = Slice(article_ids, offset, end);
-    soci::statement statement =
-        (sql.prepare << "INSERT INTO author_to_article (author_id, article_id) "
-                        "VALUES (:author_id, :article_id) "
-                        "ON CONFLICT DO NOTHING",
-         soci::use(author_chunk), soci::use(article_chunk));
-    statement.execute(true);
-  }
-}
-
-void InsertArticleTopics(
-    soci::session& sql,
-    std::span<const domain::Article> articles) {
-  std::vector<std::string> article_ids;
-  std::vector<std::string> topic_ids;
-  std::vector<std::string> topic_names;
-  std::vector<double> scores;
-  std::vector<std::int32_t> is_primary;
-  std::vector<std::string> subfield_ids;
-  std::vector<std::string> subfield_names;
-  std::vector<std::string> field_ids;
-  std::vector<std::string> field_names;
-  std::vector<std::string> domain_ids;
-  std::vector<std::string> domain_names;
-
-  for (const domain::Article& article : articles) {
-    for (const domain::ArticleTopic& topic : article.topics) {
-      article_ids.push_back(article.openalex_id);
-      topic_ids.push_back(topic.topic_id);
-      topic_names.push_back(topic.name);
-      scores.push_back(topic.score);
-      is_primary.push_back(topic.is_primary ? 1 : 0);
-      subfield_ids.push_back(topic.subfield.id);
-      subfield_names.push_back(topic.subfield.name);
-      field_ids.push_back(topic.field.id);
-      field_names.push_back(topic.field.name);
-      domain_ids.push_back(topic.domain.id);
-      domain_names.push_back(topic.domain.name);
+IngestResult Chi(Transaction& tx,const graph::GraphChiOptions& options) {
+  auto inputs=ReadInputs(tx);
+  auto rows=tx.Run("MATCH (a:Author) RETURN a.id ORDER BY a.id");
+  IngestResult result{};
+  result.authors=rows.size();
+  result.articles=inputs.size();
+  char path[]="/tmp/science-XXXXXX";
+  if (!mkdtemp(path)) throw std::runtime_error("cannot create GraphChi directory");
+  struct Cleanup {
+    std::filesystem::path dir;
+    ~Cleanup(){std::error_code ec;std::filesystem::remove_all(dir,ec);}
+  } cleanup{path};
+  const auto file=cleanup.dir/"edges.tsv";
+  std::ofstream out(file);
+  for (std::size_t i=0;i<inputs.size();++i) {
+    for (auto id:inputs[i].author_ids) {
+      out<<id<<' '<<rows.size()+i<<'\n';
+      ++result.edges;
     }
   }
-
-  for (std::size_t offset = 0; offset < article_ids.size();
-       offset += kBulkChunkSize) {
-    const std::size_t end =
-        std::min(offset + kBulkChunkSize, article_ids.size());
-
-    auto article_chunk = Slice(article_ids, offset, end);
-    auto topic_id_chunk = Slice(topic_ids, offset, end);
-    auto topic_name_chunk = Slice(topic_names, offset, end);
-    auto score_chunk = Slice(scores, offset, end);
-    auto primary_chunk = Slice(is_primary, offset, end);
-    auto subfield_id_chunk = Slice(subfield_ids, offset, end);
-    auto subfield_name_chunk = Slice(subfield_names, offset, end);
-    auto field_id_chunk = Slice(field_ids, offset, end);
-    auto field_name_chunk = Slice(field_names, offset, end);
-    auto domain_id_chunk = Slice(domain_ids, offset, end);
-    auto domain_name_chunk = Slice(domain_names, offset, end);
-
-    soci::statement statement =
-        (sql.prepare
-             << "INSERT INTO article_topics "
-                "(article_id, topic_id, topic_name, score, is_primary, "
-                "subfield_id, subfield_name, field_id, field_name, "
-                "domain_id, domain_name) "
-                "VALUES (:article_id, :topic_id, :topic_name, :score, "
-                ":is_primary <> 0, :subfield_id, :subfield_name, :field_id, "
-                ":field_name, :domain_id, :domain_name) "
-                "ON CONFLICT (article_id, topic_id) DO NOTHING",
-         soci::use(article_chunk), soci::use(topic_id_chunk),
-         soci::use(topic_name_chunk), soci::use(score_chunk),
-         soci::use(primary_chunk), soci::use(subfield_id_chunk),
-         soci::use(subfield_name_chunk), soci::use(field_id_chunk),
-         soci::use(field_name_chunk), soci::use(domain_id_chunk),
-         soci::use(domain_name_chunk));
-
-    statement.execute(true);
-  }
-}
-
-}  // namespace
-
-Status IngestRepository::ClearImportData() {
-  auto session = database_.Acquire();
-  if (!session) {
-    return std::unexpected(session.error());
-  }
-
-  soci::session& sql = **session;
-  try {
-    soci::transaction transaction(sql);
-    sql << "DELETE FROM clustering_runs";
-    sql << "DELETE FROM author_communities";
-    sql << "DELETE FROM community_topics";
-    sql << "DELETE FROM author_to_article";
-    sql << "DELETE FROM coauthorship_edges";
-    sql << "DELETE FROM article_topics";
-    sql << "DELETE FROM author_meta_articles";
-    sql << "DELETE FROM authors";
-    transaction.commit();
-    return {};
-  } catch (const std::exception& error) {
-    return MakeError(Errc::kDatabase, "clear imported graph: {}", error.what());
-  }
-}
-
-Status IngestRepository::SaveGraph(
-    std::span<const domain::Author> authors,
-    std::span<const domain::Edge> edges,
-    std::span<const domain::Article> articles,
-    std::span<const domain::AuthorArticle> links) {
-  auto session = database_.Acquire();
-  if (!session) {
-    return std::unexpected(session.error());
-  }
-
-  soci::session& sql = **session;
-  try {
-    soci::transaction transaction(sql);
-    InsertAuthors(sql, authors);
-    auto edges_inserted = InsertEdges(sql, edges);
-    if (!edges_inserted) {
-      return std::unexpected(edges_inserted.error());
+  out.close();
+  if (!out) throw std::runtime_error("cannot write GraphChi input");
+  std::vector<Membership> memberships;
+  std::unordered_set<int> communities;
+  if (result.edges) {
+    auto status=graph::GraphChiWrapper::Run(file,options);
+    if (!status) throw std::runtime_error(status.error().message);
+    std::ifstream labels(file.string()+".labels",std::ios::binary);
+    for (std::size_t i=0;i<rows.size();++i) {
+      std::uint32_t label{};
+      if (rows[i][0]!=i || !labels.read(reinterpret_cast<char*>(&label),sizeof(label)) ||
+          label>=rows.size()+inputs.size()) throw std::runtime_error("invalid GraphChi data");
+      memberships.push_back({0,static_cast<int>(i),static_cast<int>(label)});
+      communities.insert(static_cast<int>(label));
     }
-    InsertArticles(sql, articles);
-    InsertArticleTopics(sql, articles);
-    InsertAuthorArticles(sql, links);
-    transaction.commit();
-    return {};
-  } catch (const std::exception& error) {
-    return MakeError(Errc::kDatabase, "save imported graph: {}", error.what());
   }
+  auto topics=service::ComputeCommunityTopics(memberships,inputs,CommunityAlgorithm::kGraphChi);
+  WriteRun(tx,"graphchi",memberships,topics);
+  result.communities=communities.size();
+  return result;
 }
-
-}  // namespace schools::repository
+}
+Status IngestRepository::ClearImportData() {return Execute<void>(database_,Clear);}
+Status IngestRepository::SaveGraph(std::span<const Author> a,std::span<const Edge> e,
+    std::span<const Article> w,std::span<const AuthorArticle> l) {
+  return Execute<void>(database_,[&](Transaction& tx){Store(tx,a,e,w,l);});
+}
+Result<IngestResult> IngestRepository::ClusterGraphChi(const graph::GraphChiOptions& options) {
+  return Execute<IngestResult>(database_,[&](Transaction& tx){return Chi(tx,options);});
+}
+Result<std::optional<std::string>> IngestRepository::GetPublishedSnapshotDate(double percent) {
+  return Execute<std::optional<std::string>>(database_,[&](Transaction& tx)->std::optional<std::string>{
+    auto rows=tx.Run("MATCH (s:ScienceState {id:1,percent:$p}) RETURN s.release",{{"p",percent}});
+    if (rows.empty()) return {};
+    return rows[0][0].get<std::string>();
+  });
+}
+Result<Algorithms> IngestRepository::MissingAlgorithms(Algorithms requested) {
+  return Execute<Algorithms>(database_,[&](Transaction& tx){
+    for (auto& row:tx.Run("MATCH (r:Run) RETURN r.algorithm")) {
+      if (row[0]=="leiden") requested.leiden=false;
+      if (row[0]=="bigclam") requested.bigclam=false;
+      if (row[0]=="graphchi") requested.graphchi=false;
+    }
+    return requested;
+  });
+}
+Status IngestRepository::PublishSnapshot(std::string_view date,double percent,
+    std::span<const Author> a,std::span<const Edge> e,std::span<const Article> w,
+    std::span<const AuthorArticle> l,std::span<const Membership> leiden,
+    std::span<const CommunityTopic> lt,std::span<const Membership> big,
+    std::span<const CommunityTopic> bt,const graph::GraphChiOptions& options,Algorithms alg) {
+  return Execute<void>(database_,[&](Transaction& tx){
+    Store(tx,a,e,w,l);
+    if (alg.leiden) WriteRun(tx,"leiden",leiden,lt);
+    if (alg.bigclam) WriteRun(tx,"bigclam",big,bt);
+    if (alg.graphchi) Chi(tx,options);
+    tx.Run("MERGE (s:ScienceState {id:1}) SET s.release=$date,s.percent=$p",{{"date",date},{"p",percent}});
+  });
+}
+}

@@ -1,202 +1,77 @@
 #include "repository/graph_repository.hpp"
-
-#include <soci/soci.h>
-
-#include <cstdint>
-#include <exception>
-#include <map>
-#include <string>
-#include <string_view>
-#include <unordered_set>
-#include <utility>
-#include <vector>
-
 namespace schools::repository {
+using namespace domain;
 namespace {
-
-constexpr std::string_view kWeightedDegreeCte = R"sql(
-  WITH weighted_degrees AS (
-    SELECT author_id, SUM(weight) AS weighted_degree
-    FROM (
-      SELECT source_author_id AS author_id, weight FROM coauthorship_edges
-      UNION ALL
-      SELECT target_author_id AS author_id, weight FROM coauthorship_edges
-    ) AS incident_edges
-    GROUP BY author_id
-  )
-)sql";
-
-domain::Edge ReadEdge(const soci::row& row) {
-  domain::Edge edge{};
-  edge.source = row.get<std::int32_t>(0);
-  edge.target = row.get<std::int32_t>(1);
-  edge.weight = row.get<std::int32_t>(2);
-  return edge;
+std::vector<Edge> Edges(Transaction& tx,const std::vector<int>* ids) {
+  std::vector<Edge> edges;
+  auto rows=ids ? tx.Run(R"(UNWIND $ids AS src MATCH (a:Author {id:src})-[e:COAUTHOR]->(b:Author)
+      WHERE b.id IN $ids RETURN a.id,b.id,e.weight ORDER BY a.id,b.id)",{{"ids",*ids}})
+      : tx.Run("MATCH (a:Author)-[e:COAUTHOR]->(b:Author) RETURN a.id,b.id,e.weight ORDER BY a.id,b.id");
+  for (auto& r:rows) edges.push_back({r[0],r[1],r[2]});
+  return edges;
 }
-
-domain::AuthorSummary ReadNode(const soci::row& row) {
-  domain::AuthorSummary author{};
-  author.id = row.get<std::int32_t>(0);
-  author.name = row.get<std::string>(1);
-  if (row.get_indicator(2) != soci::i_null) {
-    author.community_id = row.get<std::int32_t>(2);
-  }
-  if (row.get_indicator(3) != soci::i_null) {
-    author.institution_name = row.get<std::string>(3);
-  }
-  author.weighted_degree = row.get<std::int64_t>(4);
-  return author;
 }
-
-}  // namespace
-
-Result<std::vector<domain::Edge>> GraphRepository::ListEdges() {
-  auto session = database_.Acquire();
-  if (!session) {
-    return std::unexpected(session.error());
-  }
-
-  soci::session& sql = **session;
-  try {
-    const soci::rowset<soci::row> rows =
-        (sql.prepare << "SELECT source_author_id, target_author_id, weight "
-                        "FROM coauthorship_edges "
-                        "ORDER BY source_author_id, target_author_id");
-    std::vector<domain::Edge> edges;
-    for (const soci::row& row : rows) {
-      edges.push_back(ReadEdge(row));
-    }
-    return edges;
-  } catch (const std::exception& error) {
-    return MakeError(Errc::kDatabase, "list edges: {}", error.what());
-  }
+Result<std::vector<Edge>> GraphRepository::ListEdges() {
+  return Execute<std::vector<Edge>>(database_,[](Transaction& tx){return Edges(tx,nullptr);});
 }
-
-Result<domain::GraphData> GraphRepository::GetGraph(
-    std::string_view algorithm) {
-  auto session = database_.Acquire();
-  if (!session) {
-    return std::unexpected(session.error());
-  }
-
-  soci::session& sql = **session;
-  try {
-    const std::string algorithm_name{algorithm};
-    const std::string community_join =
-        algorithm == "leiden"
-            ? "LEFT JOIN author_communities ac "
-              "ON ac.author_id = a.id AND ac.run_id = "
-              "(SELECT id FROM clustering_runs WHERE algorithm = :algorithm "
-              "ORDER BY id DESC LIMIT 1) "
-            : "LEFT JOIN (SELECT NULL::INTEGER AS author_id, "
-              "NULL::INTEGER AS community_id) ac ON FALSE ";
-    const std::string node_query =
-        std::string(kWeightedDegreeCte) +
-        "SELECT a.id, a.name, ac.community_id, a.institution_name, "
-        "COALESCE(wd.weighted_degree, 0) "
-        "FROM authors a " +
-        community_join +
-        "LEFT JOIN weighted_degrees wd ON wd.author_id = a.id "
-        "ORDER BY a.id";
-
-    domain::GraphData graph{};
-    if (algorithm == "leiden") {
-      const soci::rowset<soci::row> nodes =
-          (sql.prepare << node_query, soci::use(algorithm_name));
-      for (const soci::row& row : nodes) {
-        graph.nodes.push_back(ReadNode(row));
+Result<GraphData> GraphRepository::GetGraph(std::string_view algorithm,GraphScope scope) {
+  return Execute<GraphData>(database_,[&](Transaction& tx){
+    GraphData out;
+    std::vector<int> ids;
+    if (scope.root) {
+      ids.push_back(*scope.root);
+      auto layer=ids;
+      for (int k=0;k<scope.depth && !layer.empty() && ids.size()<scope.cap;++k) {
+        auto rows=tx.Run(R"(
+          UNWIND range(0,size($layer)-1) AS pos
+          WITH pos,$layer[pos] AS parent
+          MATCH (:Author {id:parent})-[:COAUTHOR]-(b:Author)
+          WHERE NOT b.id IN $seen
+          RETURN b.id AS neighbor,min(pos) AS firstParent
+          ORDER BY firstParent,neighbor LIMIT $remaining)",
+          {{"layer",layer},{"seen",ids},{"remaining",scope.cap-ids.size()}});
+        layer.clear();
+        for (auto& r:rows) layer.push_back(r[0]);
+        ids.insert(ids.end(),layer.begin(),layer.end());
       }
     } else {
-      const soci::rowset<soci::row> nodes = (sql.prepare << node_query);
-      for (const soci::row& row : nodes) {
-        graph.nodes.push_back(ReadNode(row));
+      auto rows=tx.Run("MATCH (a:Author) RETURN a.id ORDER BY a.id LIMIT $cap",
+                       {{"cap",scope.cap?scope.cap:2147483647}});
+      for (auto& r:rows) ids.push_back(r[0]);
+    }
+    auto rows=tx.Run(R"(UNWIND $ids AS aid MATCH (a:Author {id:aid})
+      OPTIONAL MATCH (a)-[:MEMBER_OF]->(c:Cluster {algorithm:$alg})
+      WITH a,c ORDER BY c.id
+      RETURN a.id,a.openalex,a.name,a.org,a.degree,collect(c.id) ORDER BY a.id)",
+      {{"ids",ids},{"alg",algorithm}});
+    for (auto& r:rows) {
+      AuthorSummary a{r[0],r[1],r[2],{},{},r[4]};
+      if (!r[3].is_null()) a.institution_name=r[3].get<std::string>();
+      for (auto& cid:r[5]) {
+        if (!a.community_id) a.community_id=cid.get<int>();
+        out.memberships.push_back({0,a.id,cid});
       }
+      out.nodes.push_back(std::move(a));
     }
-
-    const soci::rowset<soci::row> memberships =
-        (sql.prepare << "SELECT run_id, author_id, community_id "
-                        "FROM author_communities "
-                        "WHERE run_id = (SELECT id FROM clustering_runs "
-                        "WHERE algorithm = :algorithm "
-                        "ORDER BY id DESC LIMIT 1) "
-                        "ORDER BY author_id, community_id",
-         soci::use(algorithm_name));
-    for (const soci::row& row : memberships) {
-      graph.memberships.push_back(
-          {.run_id = row.get<std::int64_t>(0),
-           .author_id = row.get<std::int32_t>(1),
-           .community_id = row.get<std::int32_t>(2)});
-    }
-
-    const soci::rowset<soci::row> edges =
-        (sql.prepare << "SELECT source_author_id, target_author_id, weight "
-                        "FROM coauthorship_edges "
-                        "ORDER BY source_author_id, target_author_id");
-    for (const soci::row& row : edges) {
-      graph.links.push_back(ReadEdge(row));
-    }
-    return graph;
-  } catch (const std::exception& error) {
-    return MakeError(Errc::kDatabase, "load graph: {}", error.what());
-  }
+    out.links=Edges(tx,scope.root || scope.cap?&ids:nullptr);
+    return out;
+  });
 }
-
-Result<std::vector<domain::ArticleTopicInput>>
-GraphRepository::GetArticleTopicInputs() {
-  auto session = database_.Acquire();
-  if (!session) {
-    return std::unexpected(session.error());
-  }
-
-  soci::session& sql = **session;
-  try {
-    const soci::rowset<soci::row> rows =
-        (sql.prepare << "SELECT art.id, art.title, COALESCE(art.year, 0), "
-                        "ata.author_id, topic.topic_id, topic.topic_name, "
-                        "topic.score "
-                        "FROM author_meta_articles art "
-                        "JOIN author_to_article ata ON ata.article_id = art.id "
-                        "JOIN article_topics topic ON topic.article_id = art.id "
-                        "ORDER BY art.id, ata.author_id, topic.topic_id");
-    std::map<std::string, domain::ArticleTopicInput> inputs_by_article;
-    std::map<std::string, std::unordered_set<std::int32_t>> authors_by_article;
-    std::map<std::string, std::unordered_set<std::string>> topics_by_article;
-
-    for (const soci::row& row : rows) {
-      const auto article_id = row.get<std::string>(0);
-      auto [input_it, inserted] = inputs_by_article.try_emplace(article_id);
-      domain::ArticleTopicInput& input = input_it->second;
-      if (inserted) {
-        input.article.openalex_id = article_id;
-        input.article.title = row.get<std::string>(1);
-        input.article.year = row.get<std::int32_t>(2);
-      }
-
-      const auto author_id = row.get<std::int32_t>(3);
-      if (authors_by_article[article_id].insert(author_id).second) {
-        input.author_ids.push_back(author_id);
-      }
-
-      const auto topic_id = row.get<std::string>(4);
-      if (topics_by_article[article_id].insert(topic_id).second) {
-        input.article.topics.push_back(
-            {.topic_id = topic_id,
-             .name = row.get<std::string>(5),
-             .score = row.get<double>(6)});
-      }
+std::vector<ArticleTopicInput> ReadInputs(Transaction& tx) {
+  std::vector<ArticleTopicInput> inputs;
+  for (auto& r:tx.Run(R"(MATCH (a:Author)-[:WROTE]->(w:Article)
+    WITH w,collect(a.id) AS ids OPTIONAL MATCH (w)-[s:HAS_TOPIC]->(t:Topic)
+    RETURN w.id,w.title,w.year,ids,collect(s.payload) ORDER BY w.id)")) {
+    ArticleTopicInput input{{r[0],r[1],r[2],{}},r[3].get<std::vector<int>>()};
+    for (auto& value:r[4]) {
+      auto t=Json::parse(value.get<std::string>());
+      input.article.topics.push_back({t[0],t[1],t[2],t[3],{t[4],t[5]},{t[6],t[7]},{t[8],t[9]}});
     }
-
-    std::vector<domain::ArticleTopicInput> inputs;
-    inputs.reserve(inputs_by_article.size());
-    for (auto& [article_id, input] : inputs_by_article) {
-      (void)article_id;
-      inputs.push_back(std::move(input));
-    }
-    return inputs;
-  } catch (const std::exception& error) {
-    return MakeError(Errc::kDatabase, "load article topic inputs: {}",
-                     error.what());
+    inputs.push_back(std::move(input));
   }
+  return inputs;
 }
-
-}  // namespace schools::repository
+Result<std::vector<ArticleTopicInput>> GraphRepository::GetArticleTopicInputs() {
+  return Execute<std::vector<ArticleTopicInput>>(database_,ReadInputs);
+}
+}

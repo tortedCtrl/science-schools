@@ -20,11 +20,17 @@ struct ArticlePassage {
   std::string abstract{};
 };
 
+struct ArticleAuthor {
+  domain::AuthorId id{0};
+  std::string name{};
+};
+
 struct SimilarArticle {
   domain::ArticleId article_id;
   double similarity{0.0};
   std::string title{};
   std::string abstract{};
+  std::vector<ArticleAuthor> authors{};
 };
 
 struct MatchedCommunity {

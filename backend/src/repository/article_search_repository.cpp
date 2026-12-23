@@ -132,18 +132,32 @@ ArticleSearchRepository::FindSimilarArticles(
     const auto value = nlohmann::json(query_embedding).dump();
     const auto count = static_cast<int>(limit);
     const soci::rowset<soci::row> rows = (sql.prepare << R"sql(
-          SELECT id, title, abstract_text, embedding <=> CAST(:v AS vector) AS distance
-          FROM author_meta_articles
-          WHERE embedding IS NOT NULL
-          ORDER BY distance LIMIT :count
+          WITH ranked AS (
+            SELECT id, title, abstract_text, embedding <=> CAST(:v AS vector) AS distance
+            FROM author_meta_articles
+            WHERE embedding IS NOT NULL
+            ORDER BY distance LIMIT :count
+          )
+          SELECT r.id, r.title, r.abstract_text, r.distance, a.id, a.name
+          FROM ranked r
+          LEFT JOIN author_to_article link ON link.article_id = r.id
+          LEFT JOIN authors a ON a.id = link.author_id
+          ORDER BY r.distance, r.id, a.id
         )sql",
                                           soci::use(value), soci::use(count));
     std::vector<SimilarArticle> matches{};
     for (const soci::row& row : rows) {
-      matches.push_back({.article_id = row.get<std::string>(0),
-                         .similarity = 1.0 - row.get<double>(3),
-                         .title = row.get<std::string>(1),
-                         .abstract = row.get<std::string>(2)});
+      const auto article_id{row.get<std::string>(0)};
+      if (matches.empty() || matches.back().article_id != article_id) {
+        matches.push_back({.article_id = article_id,
+                           .similarity = 1.0 - row.get<double>(3),
+                           .title = row.get<std::string>(1),
+                           .abstract = row.get<std::string>(2)});
+      }
+      if (row.get_indicator(4) != soci::i_null) {
+        matches.back().authors.push_back({.id = row.get<domain::AuthorId>(4),
+                                          .name = row.get<std::string>(5)});
+      }
     }
     transaction.commit();
     return matches;

@@ -2,6 +2,8 @@ import { useId, useState, type FormEvent } from 'react';
 import type { useSemanticSearch } from '../hooks/useSemanticSearch';
 
 type Props = ReturnType<typeof useSemanticSearch> & {
+  onAuthorChoose: (id: number) => void;
+  focusedAuthorId: string | null;
   visibleAuthorCount: number;
   matchedAuthorCount: number;
 };
@@ -10,6 +12,8 @@ export function SemanticSearch({
   state,
   search,
   clear,
+  onAuthorChoose,
+  focusedAuthorId,
   visibleAuthorCount,
   matchedAuthorCount,
 }: Props) {
@@ -85,7 +89,7 @@ export function SemanticSearch({
             {ready.articles.length > 0 && (
               matchedAuthorCount > 0
                 ? ` На графе подсвечено авторов — ${visibleAuthorCount} из ${matchedAuthorCount}.`
-                : ' Для этих статей в выбранном алгоритме нет авторов с сообществами.'
+                : ' Авторы этих статей отсутствуют в графе.'
             )}
           </p>
           {ready.articles.length > 0 && (
@@ -99,6 +103,19 @@ export function SemanticSearch({
                     })}</p>
                     <p>{article.abstract}</p>
                   </details>
+                  <div className="semantic-authors">
+                    {article.authors?.length ? article.authors.map((author) => (
+                      <button
+                        type="button"
+                        key={author.id}
+                        aria-pressed={focusedAuthorId === String(author.id)}
+                        title="Показать автора на графе"
+                        onClick={() => onAuthorChoose(author.id)}
+                      >
+                        {author.name || `Автор №${author.id}`}
+                      </button>
+                    )) : <span>Нет данных об авторах</span>}
+                  </div>
                 </li>
               ))}
             </ol>

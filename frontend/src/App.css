@@ -896,3 +896,28 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+
+.semantic-authors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 0.875rem;
+}
+
+.semantic-authors button {
+  padding: 3px 7px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.semantic-authors button:hover,
+.semantic-authors button[aria-pressed="true"] {
+  background: #ffdb70;
+  color: #172033;
+}

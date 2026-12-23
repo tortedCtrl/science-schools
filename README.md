@@ -143,8 +143,9 @@ ctest --test-dir backend/build -L '^integration$' --output-on-failure
 Для старых снимков без сохранённых аннотаций потребуется повторный импорт.
 
 `GET /search/semantic?q=...&algorithm=leiden|bigclam|graphchi` возвращает до
-100 ближайших статей в `articles` с полями `article_id`, `title`, `abstract`
-и `similarity` (косинусное сходство по убыванию). Необязательный
+100 ближайших статей в `articles` с полями `article_id`, `title`, `abstract`, `authors` и `similarity` (косинусное сходство по убыванию).
+Массив `authors` содержит `id` и `name` авторов конкретной статьи из локального графа,
+включая авторов без сообщества. Необязательный
 параметр `min_similarity` от −1 до 1 отсекает статьи до подсчёта сообществ.
 Например, `/search/semantic?q=computer%20vision&algorithm=leiden&min_similarity=0.8`.
 По умолчанию порог не применяется.

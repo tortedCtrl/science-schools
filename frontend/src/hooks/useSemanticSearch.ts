@@ -7,6 +7,7 @@ interface SemanticSearchResult {
   algorithm: AlgorithmMode;
   articles: {
     article_id: string;
+    authors: { id: number; name: string }[];
     title: string;
     abstract: string;
     similarity: number;

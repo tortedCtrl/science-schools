@@ -111,7 +111,12 @@ void HandleSemanticSearch(const httplib::Request& request,
                         {"articles", nlohmann::json::array()},
                         {"communities", nlohmann::json::array()}};
   for (const auto& article : *articles) {
+    auto authors = nlohmann::json::array();
+    for (const auto& author : article.authors) {
+      authors.push_back({{"id", author.id}, {"name", author.name}});
+    }
     result["articles"].push_back({{"article_id", article.article_id},
+                                  {"authors", authors},
                                   {"title", article.title},
                                   {"abstract", article.abstract},
                                   {"similarity", article.similarity}});

@@ -584,6 +584,17 @@ TEST_CASE("semantic index ranks nonblank passages and rejects stale embeddings",
   RequireSuccess(limited);
   REQUIRE(limited->size() == 1);
   CHECK(limited->front().article_id == "W1");
+  REQUIRE(limited->front().authors.size() == 2);
+  CHECK(limited->front().authors.front().id == 0);
+  CHECK(limited->front().authors.back().name == "Boris");
+  REQUIRE(matches->back().authors.size() == 2);
+  CHECK(matches->back().authors.back().name == "Clara");
+
+  fixture.Execute("DELETE FROM author_to_article WHERE article_id = 'W1'");
+  const auto orphan{search.FindSimilarArticles(query, 1)};
+  RequireSuccess(orphan);
+  REQUIRE(orphan->size() == 1);
+  CHECK(orphan->front().authors.empty());
 }
 
 TEST_CASE("semantic article matches map to current Leiden and BigCLAM runs",

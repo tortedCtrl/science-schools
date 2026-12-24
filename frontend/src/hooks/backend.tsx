@@ -285,7 +285,6 @@ export async function fetchClustersByTopic(
     return response.data;
 }
 
-
 // Search authors by their own publications with the selected topic.
 export type TopicAuthor = {
     author_id: number;
@@ -321,7 +320,8 @@ export async function fetchAuthorsByTopic(
     const response = await api.get<TopicAuthorsPage>(
         '/authors/by-topic',
         { params: {
-            topic_id: topicId,
+            // FIX: пустая строка означает «все темы».
+            topic_id: topicId ?? '',
             organization: filters.organization,
             name: filters.name,
             min_articles: filters.minArticles,

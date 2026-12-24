@@ -81,9 +81,14 @@ export default function App() {
     nodes: [],
     links: [],
   });
-  const [memberships, setMemberships] = useState<Map<string, number[]>>(
-    new Map()
-  );
+
+  // memberships разделены по алгоритмам, чтобы GraphChi не затирал BigCLAM.
+  const [bigClamMemberships, setBigClamMemberships] = useState<
+    Map<string, number[]>
+  >(new Map());
+  const [graphChiMemberships, setGraphChiMemberships] = useState<
+    Map<string, number[]>
+  >(new Map());
 
   const lastFullJsonRef = useRef<GraphData | null>(null);
 
@@ -116,11 +121,18 @@ export default function App() {
     algorithmMode,
     selectedCommunityId
   );
+
+  const activeMemberships =
+    algorithmMode === 'bigclam' ? bigClamMemberships : graphChiMemberships;
+
   const displayedMemberships =
     topicNeighborhoodMemberships ??
-    (algorithmMode !== 'leiden' ? memberships : EMPTY_MEMBERSHIPS);
+    (algorithmMode === 'leiden' ? EMPTY_MEMBERSHIPS : activeMemberships);
 
-  const bigClamCommunities = useBigClamCommunities(rawGraph, memberships);
+  const bigClamCommunities = useBigClamCommunities(
+    rawGraph,
+    bigClamMemberships
+  );
 
   const { drilldownColors, communityColorMap } = useDrilldownColors(
     highlightedNodeIds,
@@ -231,7 +243,7 @@ export default function App() {
           const { memberships: membershipMap, nodes, links } =
             await fetchBigClamData();
           if (!isMounted) return;
-          setMemberships(membershipMap);
+          setBigClamMemberships(membershipMap);
           const full = { nodes, links };
           lastFullJsonRef.current = full;
           setRawGraph(full);
@@ -247,16 +259,18 @@ export default function App() {
         const { memberships: membershipMap, nodes, links } =
           await fetchGraphChiData();
         if (!isMounted) return;
-        setMemberships(membershipMap);
+        setGraphChiMemberships(membershipMap);
         const full = { nodes, links };
         lastFullJsonRef.current = full;
         setGraphData(full);
         setGraphStatus(nodes.length === 0 ? 'empty' : 'ready');
       } catch (error) {
         console.error(`${algorithmMode} graph error:`, error);
-        setMemberships(new Map());
-        setRawGraph({ nodes: [], links: [] });
-        if (algorithmMode === 'graphchi') {
+        if (algorithmMode === 'bigclam') {
+          setBigClamMemberships(new Map());
+          setRawGraph({ nodes: [], links: [] });
+        } else if (algorithmMode === 'graphchi') {
+          setGraphChiMemberships(new Map());
           setGraphData({ nodes: [], links: [] });
         }
         setGraphStatus('error');
@@ -277,25 +291,35 @@ export default function App() {
     fullGraphData.nodes.length,
   ]);
 
+  // FIX: в BigCLAM drilldown строится из BigCLAM-узлов (rawGraph),
+  // а не из Leiden fullGraphData — иначе id не совпадают и граф пустой.
   const drilldownGraph = useMemo(() => {
     if (!drilldownCommunityIds || drilldownCommunityIds.length === 0) {
       return null;
     }
     const wanted = new Set<string>();
-    for (const [id, comms] of memberships) {
+    for (const [id, comms] of bigClamMemberships) {
       if (drilldownCommunityIds.some((c) => comms.includes(c))) {
         wanted.add(id);
       }
     }
-    const nodes = fullGraphData.nodes.filter((n) =>
-      wanted.has(String(n.id))
-    );
+    const base =
+      algorithmMode === 'bigclam' && rawGraph.nodes.length > 0
+        ? rawGraph
+        : fullGraphData;
+    const nodes = base.nodes.filter((n) => wanted.has(String(n.id)));
     const ids = new Set(nodes.map((n) => String(n.id)));
-    const links = fullGraphData.links.filter(
+    const links = base.links.filter(
       (l) => ids.has(getLinkId(l.source)) && ids.has(getLinkId(l.target))
     );
     return { nodes, links } as GraphData;
-  }, [drilldownCommunityIds, memberships, fullGraphData]);
+  }, [
+    drilldownCommunityIds,
+    bigClamMemberships,
+    rawGraph,
+    fullGraphData,
+    algorithmMode,
+  ]);
 
   const limited = useMemo(() => {
     let source: GraphData;
@@ -632,10 +656,7 @@ export default function App() {
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
     setMainSearchNodeId(null);
-
-    if (fullGraphData.nodes.length === 0) {
-      void reloadLeidenGraph();
-    }
+    // FIX: для BigCLAM drilldown использует rawGraph, Leiden не нужен.
   };
 
   const onNodeRightClick = (node: GraphNode) => {
@@ -738,11 +759,9 @@ export default function App() {
       setSelectedNode(null);
       setHighlightedNodeIds(new Set());
       setMainSearchNodeId(null);
-      if (fullGraphData.nodes.length === 0) {
-        void reloadLeidenGraph();
-      }
+      // FIX: для BigCLAM drilldown использует rawGraph, Leiden не нужен.
     },
-    [fullGraphData.nodes.length, reloadLeidenGraph]
+    []
   );
 
   const onEscape = useCallback(() => {
@@ -791,6 +810,8 @@ export default function App() {
     zoomReset,
   });
 
+  // В канвас отдаём memberships текущего режима, чтобы BigCLAM-дриллдаун
+  // всегда видел BigCLAM-сообщества и не зависел от GraphChi.
   const nodeCanvasObject = useNodeCanvasObject({
     algorithmMode,
     highlightedNodeIds,
@@ -798,7 +819,7 @@ export default function App() {
     communityColorMap,
     drilldownColors,
     drilldownActive,
-    memberships,
+    memberships: activeMemberships,
   });
 
   return (

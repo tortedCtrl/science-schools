@@ -42,6 +42,23 @@ const iconDocument = (
   </svg>
 );
 
+const iconSearchSmall = (
+  <svg
+    className="graph-search-icon"
+    viewBox="0 0 24 24"
+    width="16"
+    height="16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <circle cx="11" cy="11" r="7" />
+    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+  </svg>
+);
+
 export function SummaryPanel({
   open,
   algorithm,
@@ -64,6 +81,9 @@ export function SummaryPanel({
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+
+  // Шторка «Поиск в отображаемом графе»: по умолчанию свёрнута.
+  const [graphSearchOpen, setGraphSearchOpen] = useState(false);
 
   useEffect(
     () => () => {
@@ -149,27 +169,7 @@ export function SummaryPanel({
           <div className="filters-section">
             <h2>Поиск и фильтры</h2>
 
-            <div className="form-group">
-              <label>Имя или ID объекта:</label>
-              <input
-                type="text"
-                value={searchName}
-                onChange={(e) => setSearchName(e.target.value)}
-                placeholder="Например, Кузнецова…"
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Глубина поиска (слои): {searchDepth}</label>
-              <input
-                type="range"
-                min={0}
-                max={3}
-                value={searchDepth}
-                onChange={(e) => setSearchDepth(Number(e.target.value))}
-              />
-            </div>
-
+            {/* Макс. вершин — всегда видим, над поиском в графе */}
             <div className="form-group">
               <label>
                 Макс. вершин на экране: {vCap}
@@ -183,14 +183,79 @@ export function SummaryPanel({
               />
             </div>
 
-            <div className="panel-section">
-              <h3>Дополнительные фильтры</h3>
-              <TopicExplorer
-                algorithm={algorithm}
-                onAuthorChoose={onTopicAuthorChoose}
-              />
+            {/* Сворачиваемая шторка «Поиск в отображаемом графе» */}
+            <div className={`graph-search-drawer ${graphSearchOpen ? 'open' : ''}`}>
+              <button
+                type="button"
+                className="graph-search-drawer-toggle"
+                onClick={() => setGraphSearchOpen((v) => !v)}
+                aria-expanded={graphSearchOpen}
+                aria-controls="graph-search-drawer-body"
+              >
+                <span className="graph-search-drawer-arrow" aria-hidden="true">
+                  {graphSearchOpen ? '▾' : '▸'}
+                </span>
+                <span>Поиск в отображаемом графе</span>
+              </button>
+
+              {graphSearchOpen && (
+                <div
+                  className="graph-search-drawer-body"
+                  id="graph-search-drawer-body"
+                >
+                  <div className="form-group">
+                    <label htmlFor="graph-search-name">Имя или ID объекта:</label>
+                    <div className="graph-search-input-row">
+                      <input
+                        id="graph-search-name"
+                        type="text"
+                        value={searchName}
+                        onChange={(e) => setSearchName(e.target.value)}
+                        placeholder="Например, Кузнецова…"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !loading) {
+                            e.preventDefault();
+                            onApply();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="graph-search-go"
+                        onClick={onApply}
+                        disabled={loading}
+                        title={loading ? 'Загрузка…' : 'Найти в графе'}
+                        aria-label={loading ? 'Загрузка…' : 'Найти в графе'}
+                      >
+                        {iconSearchSmall}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label>
+                      Глубина поиска (слои): {searchDepth}
+                    </label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={3}
+                      value={searchDepth}
+                      onChange={(e) => setSearchDepth(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
+            {/* TopicExplorer без обёртки .panel-section — одна разделительная линия
+                остаётся только у .topic-explorer (border-top). */}
+            <TopicExplorer
+              algorithm={algorithm}
+              onAuthorChoose={onTopicAuthorChoose}
+            />
+
+            {/* Кнопка применения доп. фильтров — всегда видна, вне шторки. */}
             <div className="panel-actions">
               <button
                 type="button"

@@ -2,6 +2,8 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <span>
+#include <string_view>
 #include <string>
 #include <chrono>
 #include <condition_variable>
@@ -15,6 +17,7 @@
 #include "api/semantic_routes.hpp"
 #include "common/config.hpp"
 #include "common/scoped_timer.hpp"
+#include "graph_engine/clustering_benchmark.hpp"
 #include "openalex/snapshot_manifest.hpp"
 #include "repository/author_repository.hpp"
 #include "repository/article_search_repository.hpp"
@@ -75,7 +78,12 @@ void SetCorsHeaders(httplib::Response& response) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1 && std::string_view{argv[1]} == "--benchmark") {
+    return schools::graph::ClusteringBenchmark::Run(
+        std::span{argv, static_cast<std::size_t>(argc)}.subspan(2));
+  }
+
   auto config = schools::Config::Load();
   if (!config) {
     spdlog::error("Invalid configuration: {}", config.error().message);

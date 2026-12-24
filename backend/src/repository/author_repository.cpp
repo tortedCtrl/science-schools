@@ -208,6 +208,7 @@ Result<std::vector<domain::AuthorByTopic>> AuthorRepository::ListAuthorsByTopic(
     return pattern;
   };
 
+  const std::int32_t all_topics = topic_id.empty() ? 1 : 0;
   const std::string topic{topic_id};
   const std::string org_pattern = pattern_for(organization);
   const std::string name_pattern = pattern_for(author_name);
@@ -232,17 +233,17 @@ Result<std::vector<domain::AuthorByTopic>> AuthorRepository::ListAuthorsByTopic(
     const std::string statement =
         "SELECT a.id, a.openalex_id, a.name, a.institution_name, "
         "COUNT(DISTINCT ata.article_id)::bigint, MAX(art.year) "
-        "FROM article_topics at "
-        "JOIN author_to_article ata ON ata.article_id = at.article_id "
+        "FROM author_to_article ata "
         "JOIN authors a ON a.id = ata.author_id "
         "JOIN author_meta_articles art ON art.id = ata.article_id "
-        "WHERE at.topic_id = :topic_id "
+        "WHERE (:all_topics = 1 OR EXISTS ("
+        "SELECT 1 FROM article_topics at WHERE at.article_id = ata.article_id "
+        "AND at.topic_id = :topic_id AND at.score >= :min_score)) "
         "AND (:all_organizations = 1 OR "
         "a.institution_name ILIKE :organization ESCAPE '!') "
         "AND (:all_names = 1 OR a.name ILIKE :author_name ESCAPE '!') "
         "AND (:all_years_from = 1 OR art.year >= :year_from) "
         "AND (:all_years_to = 1 OR art.year <= :year_to) "
-        "AND at.score >= :min_score "
         "AND (:all_collaborators = 1 OR "
         "(SELECT COUNT(*) FROM coauthorship_edges ce "
         "WHERE ce.source_author_id = a.id OR ce.target_author_id = a.id) "
@@ -253,11 +254,12 @@ Result<std::vector<domain::AuthorByTopic>> AuthorRepository::ListAuthorsByTopic(
 
     const soci::rowset<soci::row> rows =
         (sql.prepare << statement,
-         soci::use(topic), soci::use(all_organizations),
+         soci::use(all_topics), soci::use(topic), soci::use(min_score),
+         soci::use(all_organizations),
          soci::use(org_pattern), soci::use(all_names),
          soci::use(name_pattern), soci::use(all_years_from),
          soci::use(year_from), soci::use(all_years_to),
-         soci::use(year_to), soci::use(min_score),
+         soci::use(year_to),
          soci::use(all_collaborators), soci::use(min_collaborators), soci::use(min_articles),
          soci::use(limit), soci::use(offset));
 

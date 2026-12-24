@@ -29,7 +29,8 @@ class CommunityRepository {
       std::string_view algorithm);
 
   Result<std::vector<domain::ClusterByTopic>> ListClustersByTopic(
-      std::string_view algorithm, std::string_view topic_id);
+      std::string_view algorithm, std::string_view topic_id,
+      const domain::ClusterTopicFilters& filters = {});
 
   Result<domain::ClusterContent> GetClusterContent(
       std::string_view algorithm, std::int32_t community_id);

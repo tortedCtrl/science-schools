@@ -2,6 +2,7 @@
 import { useCallback } from 'react';
 
 import { api } from '../api';
+import { MAX_DISPLAYED_NODES } from '../constants';
 import type { AlgorithmMode } from '../types';
 import type { SerializableGraph } from '../utils/graph';
 
@@ -61,11 +62,9 @@ export type GraphResponse = {
     memberships: Map<string, number[]>;
 };
 
-const DEFAULT_MAX_AUTHORS = 100_000;
-
 export function useGraph(
     algorithm: AlgorithmMode,
-    maxAuthors: number = DEFAULT_MAX_AUTHORS
+    maxAuthors: number = MAX_DISPLAYED_NODES
 ): () => Promise<GraphResponse> {
     return useCallback(async (): Promise<GraphResponse> => {
         const res = await api.get<ApiGraphResponse | null>('/graph', {
@@ -273,11 +272,17 @@ export async function fetchTopics(): Promise<TopicInfo[]> {
 
 export async function fetchClustersByTopic(
     algorithm: AlgorithmMode,
-    topicId: string
+    topicId: string,
+    filters: { minMembers: number; minTopicWeight: number; sort: 'id' | 'size' | 'weight' }
 ): Promise<TopicCluster[]> {
     const response = await api.get<TopicCluster[]>(
         `/clusters/${algorithm}/topics`,
-        { params: { topic_id: topicId } }
+        { params: {
+            topic_id: topicId,
+            min_members: filters.minMembers,
+            min_topic_weight: filters.minTopicWeight,
+            sort: filters.sort,
+        } }
     );
     if (!Array.isArray(response.data)) {
         throw new Error('Сервер вернул некорректный список кластеров');
@@ -327,7 +332,7 @@ export async function fetchAuthorsByTopic(
             min_articles: filters.minArticles,
             year_from: filters.yearFrom,
             year_to: filters.yearTo,
-            min_score: filters.minScore,
+            min_score: topicId ? filters.minScore : undefined,
             min_collaborators: filters.minCollaborators,
             sort: filters.sort,
             limit: filters.limit,

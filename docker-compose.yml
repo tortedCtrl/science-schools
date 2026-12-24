@@ -10,7 +10,7 @@ services:
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     command: ["postgres", "-p", "${POSTGRES_PORT}"]
     ports:
-      - "127.0.0.1:${POSTGRES_PUBLISHED_PORT}:${POSTGRES_PORT}"
+      - "${POSTGRES_HOST:-127.0.0.1}:${POSTGRES_PUBLISHED_PORT}:${POSTGRES_PORT}"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,z

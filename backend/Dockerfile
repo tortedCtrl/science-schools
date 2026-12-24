@@ -1,4 +1,4 @@
-FROM gcc:15.1-bookworm AS builder
+FROM gcc:15-bookworm AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive VCPKG_ROOT=/opt/vcpkg VCPKG_FORCE_SYSTEM_BINARIES=1 VCPKG_BUILD_TYPE=release
 

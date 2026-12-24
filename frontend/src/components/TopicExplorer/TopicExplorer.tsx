@@ -181,7 +181,8 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
       minArticles,
       yearFrom: parsedYearFrom === '' ? 0 : parsedYearFrom,
       yearTo: parsedYearTo === '' ? 0 : parsedYearTo,
-      minScore: minTopicScore,
+      // FIX: без темы релевантность не имеет смысла — шлём 0.
+      minScore: topicId ? minTopicScore : 0,
       minCollaborators,
       sort: authorSort,
       limit: 50,
@@ -197,7 +198,8 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     });
     return () => { active = false; };
   }, [authorTopicId, resultKind, appliedName, appliedOrganization, minArticles,
-    authorPage, parsedYearFrom, parsedYearTo, minTopicScore, minCollaborators, authorSort, invalidYears]);
+    authorPage, parsedYearFrom, parsedYearTo, minTopicScore, minCollaborators,
+    authorSort, invalidYears, topicId]);
 
   const chooseTopic = (topic: TopicInfo) => {
     setTopicId(topic.topic_id);
@@ -233,6 +235,9 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
       return next;
     });
   };
+
+  // FIX: релевантность темы имеет смысл только при выбранной теме.
+  const scoreDisabled = !topicId;
 
   return (
     <section className="topic-explorer" aria-label="Поиск по научным темам">
@@ -390,25 +395,45 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
           {invalidYears && <p className="topic-explorer-error" role="alert">
             Начальный год не может быть больше конечного.
           </p>}
+
+          {/* FIX: релевантность темы доступна только при выбранной теме. */}
           <label className="topic-explorer-label" htmlFor="topic-min-score">
             Минимальная релевантность темы публикации (0–1)
           </label>
-          <input id="topic-min-score" type="number" min="0" max="1" step="0.05"
-            value={minTopicScore}
+          <input
+            id="topic-min-score"
+            type="number"
+            min="0"
+            max="1"
+            step="0.05"
+            value={scoreDisabled ? '' : minTopicScore}
+            disabled={scoreDisabled}
+            placeholder={scoreDisabled ? '(для изменения выберите тему)' : undefined}
+            title={scoreDisabled ? 'Сначала выберите тему' : undefined}
             onChange={(event) => {
               setMinTopicScore(Math.min(1, Math.max(0, Number(event.target.value) || 0)));
               setAuthorPage(0);
-            }} />
+            }}
+          />
+
           <label className="topic-explorer-label" htmlFor="topic-min-collabs">
             Минимум соавторов (по связям графа)
           </label>
-          <input id="topic-min-collabs" type="number" min="0" max="1000000"
+          <input
+            id="topic-min-collabs"
+            type="number"
+            min="0"
+            max="1000000"
             value={minCollaborators}
+            // FIX: при фокусе выделяем 0, чтобы первое нажатие заменяло его.
+            onFocus={(event) => event.target.select()}
             onChange={(event) => {
               setMinCollaborators(Math.min(1000000, Math.max(0,
                 Math.trunc(Number(event.target.value) || 0))));
               setAuthorPage(0);
-            }} />
+            }}
+          />
+
           <label className="topic-explorer-sort" htmlFor="topic-author-sort">
             Сортировка авторов
             <select id="topic-author-sort" value={authorSort} onChange={(event) => {
@@ -438,7 +463,7 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
                       {author.institution_name && <small>{author.institution_name}</small>}
                     </div>
                     <button type="button" onClick={() => onAuthorChoose(author.author_id)}>
-                      В графе
+                      Найти
                     </button>
                   </div>
                 ))}
@@ -470,6 +495,7 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
           </label>
           <input id="topic-min-weight" type="number" min="0" step="0.1"
             value={minTopicWeight}
+            onFocus={(event) => event.target.select()}
             onChange={(event) => setMinTopicWeight(Math.max(0,
               Number(event.target.value) || 0))} />
           <p className="topic-explorer-hint">

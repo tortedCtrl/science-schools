@@ -4,14 +4,18 @@
 #include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <unordered_set>
@@ -283,6 +287,73 @@ void CheckError(const Result<IngestResult>& result, Errc code) {
   REQUIRE(!result.has_value());
   CHECK(result.error().code == code);
   CHECK(result.error().message == "injected error");
+}
+
+class ScopedEnvironmentVariable {
+ public:
+  ScopedEnvironmentVariable(std::string name, std::string value)
+      : name_{std::move(name)} {
+    if (const char* previous = std::getenv(name_.c_str())) {
+      previous_ = previous;
+    }
+    setenv(name_.c_str(), value.c_str(), 1);
+  }
+
+  ~ScopedEnvironmentVariable() {
+    if (previous_) {
+      setenv(name_.c_str(), previous_->c_str(), 1);
+    } else {
+      unsetenv(name_.c_str());
+    }
+  }
+
+ private:
+  std::string name_;
+  std::optional<std::string> previous_;
+};
+
+TEST_CASE("configuration accepts an empty pipeline algorithm list") {
+  const auto config_path = std::filesystem::temp_directory_path() /
+      ("science-schools-config-test-" + std::to_string(getpid()) + ".json");
+  const auto cleanup = [&config_path](const std::filesystem::path*) {
+    std::error_code error;
+    std::filesystem::remove(config_path, error);
+  };
+  const std::unique_ptr<const std::filesystem::path, decltype(cleanup)> owner{
+      &config_path, cleanup};
+  {
+    std::ofstream file{config_path};
+    REQUIRE(file);
+    file << R"json({
+      "db_pool_size": 8,
+      "log_level": "info",
+      "show_timer_logs": false,
+      "backend_host": "127.0.0.1",
+      "backend_port": 8080,
+      "frontend_port": "5173",
+      "ingest_max_authors": 100,
+      "ingest_author_page_size": 20,
+      "ingest_work_page_size": 20,
+      "ingest_work_pages": 1,
+      "ingest_work_batch_size": 20,
+      "ingest_concurrency": 1,
+      "ingestion": {"source": "database"},
+      "pipeline": {"algorithms": []},
+      "bigclam_communities": 1,
+      "openalex_rps": 1.0,
+      "openalex_max_retries": 1
+    })json";
+  }
+  ScopedEnvironmentVariable connection{
+      "ConnectionStrings__DefaultConnection", "host=127.0.0.1"};
+  ScopedEnvironmentVariable config{"CONFIG_PATH", config_path.string()};
+
+  const auto loaded = schools::Config::Load();
+
+  REQUIRE(loaded);
+  CHECK_FALSE(loaded->algorithms.leiden);
+  CHECK_FALSE(loaded->algorithms.bigclam);
+  CHECK_FALSE(loaded->algorithms.graphchi);
 }
 
 std::string GzipCompress(const std::string& input) {
@@ -622,6 +693,17 @@ TEST_CASE("database ingest handles empty data using production algorithms") {
                                                   "save_leiden",
                                                   "save_bigclam",
                                                   "cluster_graphchi"});
+}
+
+TEST_CASE("database ingest skips all reads when no algorithms are selected") {
+  Fixture fixture;
+  fixture.config.algorithms = {false, false, false};
+  auto service = fixture.Service();
+
+  const auto result = service.RunFromDatabase();
+
+  REQUIRE(result);
+  CHECK(fixture.calls.empty());
 }
 
 TEST_CASE("database ingest rejects an edge outside the Leiden weight range") {

@@ -1056,6 +1056,10 @@ Result<domain::IngestResult> IngestService::RunFromDatabase() {
 
 Result<domain::IngestResult> IngestService::RunFromDatabase(Algorithms selected) {
   spdlog::info("Download skipped: reusing existing PostgreSQL data");
+  if (!selected.leiden && !selected.bigclam && !selected.graphchi) {
+    spdlog::info("No algorithms selected; preserving stored results");
+    return domain::IngestResult{};
+  }
   //здесь осталась старая логика
   if (selected.GraphChiOnly()) {
     return repository_.ClusterGraphChi(GraphChiOptionsFrom(config_));

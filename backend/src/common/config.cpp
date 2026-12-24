@@ -197,8 +197,9 @@ Result<Config> Config::Load() {
       config.pipeline_parallelism = pipeline.value("parallelism", 4);
       if (pipeline.contains("algorithms")) {
         const auto& names = pipeline.at("algorithms");
-        if (!names.is_array() || names.empty() || pipeline.contains("algorithm")) {
-          throw std::invalid_argument("specify only pipeline.algorithms as a non-empty array");
+        if (!names.is_array() || pipeline.contains("algorithm")) {
+          throw std::invalid_argument(
+              "specify pipeline.algorithms as an array or pipeline.algorithm, not both");
         }
         config.algorithms = {false, false, false};
         for (const auto& name : names) {

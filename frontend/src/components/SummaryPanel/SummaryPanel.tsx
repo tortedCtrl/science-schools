@@ -54,6 +54,7 @@ export function SummaryPanel({
   vCap,
   setVCap,
   onTopicAuthorChoose,
+  onTopicClusterChoose,
 }: SummaryPanelProps) {
   const generateSummary = useGenerateSummary();
   const [summary, setSummary] = useState('');
@@ -145,7 +146,6 @@ export function SummaryPanel({
           <div className="filters-section">
             <h2>Поиск и фильтры</h2>
 
-            {/* Макс. вершин — всегда видим */}
             <div className="form-group">
               <label>
                 Макс. вершин на экране: {vCap}
@@ -159,7 +159,6 @@ export function SummaryPanel({
               />
             </div>
 
-            {/* Глубина поиска — вынесена из шторки, всегда видима */}
             <div className="form-group">
               <label>
                 Глубина поиска (слои): {searchDepth}
@@ -173,10 +172,10 @@ export function SummaryPanel({
               />
             </div>
 
-            {/* Поиск только через TopicExplorer («Найти» у автора) */}
             <TopicExplorer
               algorithm={algorithm}
               onAuthorChoose={onTopicAuthorChoose}
+              onClusterChoose={onTopicClusterChoose}
             />
           </div>
         )}

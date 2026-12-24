@@ -15,9 +15,9 @@ type ResultKind = 'clusters' | 'authors';
 type Props = {
   algorithm: AlgorithmMode;
   onAuthorChoose: (authorId: number) => void;
+  onClusterChoose?: (communityId: number) => void;
 };
 
-// Год храним строкой, пока пользователь печатает; нормализуем на blur.
 const parseYear = (raw: string): number | '' => {
   const trimmed = raw.trim();
   if (trimmed === '') return '';
@@ -29,7 +29,7 @@ const parseYear = (raw: string): number | '' => {
 const clampYear = (n: number): number =>
   Math.min(2100, Math.max(1900, n));
 
-export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
+export function TopicExplorer({ algorithm, onAuthorChoose, onClusterChoose }: Props) {
   const [topics, setTopics] = useState<TopicInfo[]>([]);
   const [topicsLoading, setTopicsLoading] = useState(true);
   const [topicsError, setTopicsError] = useState<string | null>(null);
@@ -62,7 +62,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
   } | null>(null);
   const [sortBy, setSortBy] = useState<'size' | 'id' | 'weight'>('size');
   const [minTopicWeight, setMinTopicWeight] = useState(0);
-  // FIX: годы — строки, чтобы промежуточный ввод не залипал на 1900/2100.
   const [yearFrom, setYearFrom] = useState<string>('');
   const [yearTo, setYearTo] = useState<string>('');
   const [minTopicScore, setMinTopicScore] = useState(0);
@@ -86,7 +85,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     return () => { active = false; };
   }, []);
 
-  // Тема не обязательна для авторов (topic_id = ''), но нужна для кластеров.
   const clustersNeedTopic = resultKind === 'clusters';
   const queryKey = topicId && clustersNeedTopic
     ? JSON.stringify([algorithm, topicId, minMembers, minTopicWeight, sortBy])
@@ -141,7 +139,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
 
   const selectedTopic = topics.find((topic) => topic.topic_id === topicId);
 
-  // Debounce text inputs so every keystroke does not trigger a SQL request.
   useEffect(() => {
     const handle = window.setTimeout(() => {
       setAppliedName(authorQuery.trim());
@@ -150,7 +147,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     return () => window.clearTimeout(handle);
   }, [authorQuery, organizationQuery]);
 
-  // FIX: парсим годы из строк; пустое => '' (в запрос уйдёт 0).
   const parsedYearFrom = parseYear(yearFrom);
   const parsedYearTo = parseYear(yearTo);
   const invalidYears =
@@ -181,7 +177,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
       minArticles,
       yearFrom: parsedYearFrom === '' ? 0 : parsedYearFrom,
       yearTo: parsedYearTo === '' ? 0 : parsedYearTo,
-      // FIX: без темы релевантность не имеет смысла — шлём 0.
       minScore: topicId ? minTopicScore : 0,
       minCollaborators,
       sort: authorSort,
@@ -236,7 +231,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
     });
   };
 
-  // FIX: релевантность темы имеет смысл только при выбранной теме.
   const scoreDisabled = !topicId;
 
   return (
@@ -361,7 +355,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
                 placeholder="Любой"
                 value={yearFrom}
                 onChange={(event) => {
-                  // FIX: не нормализуем на каждый символ — храним как введено.
                   setYearFrom(event.target.value);
                   setAuthorPage(0);
                 }}
@@ -396,7 +389,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
             Начальный год не может быть больше конечного.
           </p>}
 
-          {/* FIX: релевантность темы доступна только при выбранной теме. */}
           <label className="topic-explorer-label" htmlFor="topic-min-score">
             Минимальная релевантность темы публикации (0–1)
           </label>
@@ -425,7 +417,6 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
             min="0"
             max="1000000"
             value={minCollaborators}
-            // FIX: при фокусе выделяем 0, чтобы первое нажатие заменяло его.
             onFocus={(event) => event.target.select()}
             onChange={(event) => {
               setMinCollaborators(Math.min(1000000, Math.max(0,
@@ -531,6 +522,16 @@ export function TopicExplorer({ algorithm, onAuthorChoose }: Props) {
                       </p>
                       {expanded && (
                         <div className="topic-explorer-cluster-members">
+                          {/* FIX: кнопка «Найти» для кластера (после появления API). */}
+                          {onClusterChoose && (
+                            <button
+                              type="button"
+                              className="topic-explorer-cluster-find"
+                              onClick={() => onClusterChoose(cluster.community_id)}
+                            >
+                              Найти
+                            </button>
+                          )}
                           {(cluster.authors ?? []).slice(0, maxShown).map((author) => (
                             <button key={author.author_id} type="button"
                               onClick={() => onAuthorChoose(author.author_id)}>

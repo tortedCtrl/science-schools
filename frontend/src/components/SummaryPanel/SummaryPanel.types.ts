@@ -1,4 +1,3 @@
-// src/components/SummaryPanel/SummaryPanel.types.ts
 import type { AlgorithmMode, GraphData } from '../../types';
 
 export type LeftTab = 'filters' | 'summary';
@@ -12,7 +11,6 @@ export interface SummaryPanelProps {
   activeTab: LeftTab;
   onSelectTab: (tab: LeftTab) => void;
 
-  // Фильтры
   searchName: string;
   setSearchName: (v: string) => void;
   searchDepth: number;
@@ -22,4 +20,6 @@ export interface SummaryPanelProps {
   onApply: () => void;
   loading: boolean;
   onTopicAuthorChoose: (authorId: number) => void;
+  // FIX: поиск по кластеру (после появления /graph/cluster-neighborhood).
+  onTopicClusterChoose?: (communityId: number) => void;
 }

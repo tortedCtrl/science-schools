@@ -199,3 +199,23 @@
 .topic-explorer-filter-grid .topic-explorer-label { min-width: 0; }
 .topic-explorer-filter-grid input { margin-top: 6px; }
 .topic-explorer-cluster-stats { margin: 0 8px 8px; }
+
+/* Кнопка «Найти» у кластера */
+.topic-explorer-cluster-find {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 5px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.topic-explorer-cluster-find:hover {
+  background: var(--accent);
+  color: #fff;
+}

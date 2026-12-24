@@ -9,6 +9,7 @@ import {
 } from 'react';
 import * as d3 from 'd3-force';
 import {
+  fetchClusterNeighborhood,
   fetchNeighborhood,
   useCommunityTopics,
   useGraph,
@@ -82,7 +83,6 @@ export default function App() {
     links: [],
   });
 
-  // memberships разделены по алгоритмам, чтобы GraphChi не затирал BigCLAM.
   const [bigClamMemberships, setBigClamMemberships] = useState<
     Map<string, number[]>
   >(new Map());
@@ -95,6 +95,8 @@ export default function App() {
   const [highlightedNodeIds, setHighlightedNodeIds] = useState<Set<string>>(
     new Set()
   );
+  // FIX: пунктирная обводка (авторы выбранного кластера в Leiden).
+  const [dashedNodeIds, setDashedNodeIds] = useState<Set<string>>(new Set());
   const [mainSearchNodeId, setMainSearchNodeId] = useState<string | null>(null);
 
   const [drilldownCommunityIds, setDrilldownCommunityIds] = useState<
@@ -108,8 +110,6 @@ export default function App() {
   const [leftTab, setLeftTab] = useState<LeftTab>('filters');
   const [toast, setToast] = useState<Toast>(null);
   const toastTimerRef = useRef<number | null>(null);
-  // Флаг: applyFiltersAndSearch сам загружает Leiden и применяет поиск;
-  // useEffect загрузки режима должен пропустить загрузку Leiden.
   const pendingSearchRef = useRef(false);
 
   const selectedCommunityId =
@@ -213,6 +213,7 @@ export default function App() {
       setTopicNeighborhoodMemberships(null);
       setSelectedNode(null);
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
       setMainSearchNodeId(null);
       return mode;
     });
@@ -221,7 +222,6 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     async function loadMode() {
-      // applyFiltersAndSearch уже грузит Leiden и применяет поиск — пропускаем.
       if (algorithmMode === 'leiden' && pendingSearchRef.current) {
         return;
       }
@@ -233,6 +233,7 @@ export default function App() {
       setSelectedNode(null);
       setMainSearchNodeId(null);
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
 
       try {
         if (algorithmMode === 'leiden') {
@@ -291,8 +292,6 @@ export default function App() {
     fullGraphData.nodes.length,
   ]);
 
-  // FIX: в BigCLAM drilldown строится из BigCLAM-узлов (rawGraph),
-  // а не из Leiden fullGraphData — иначе id не совпадают и граф пустой.
   const drilldownGraph = useMemo(() => {
     if (!drilldownCommunityIds || drilldownCommunityIds.length === 0) {
       return null;
@@ -464,6 +463,7 @@ export default function App() {
         setGraphData({ nodes: full.nodes, links: baseLinks });
         setMainSearchNodeId(null);
         setHighlightedNodeIds(new Set());
+        setDashedNodeIds(new Set());
         return;
       }
 
@@ -477,6 +477,7 @@ export default function App() {
         setSelectedNode(null);
         setMainSearchNodeId(null);
         setHighlightedNodeIds(new Set());
+        setDashedNodeIds(new Set());
         return;
       }
 
@@ -556,6 +557,7 @@ export default function App() {
     setSelectedNode(null);
     setMainSearchNodeId(null);
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
     try {
       const result = await fetchNeighborhood(
         algorithmMode,
@@ -578,6 +580,63 @@ export default function App() {
       console.error('Topic author neighborhood API error:', error);
       setGraphStatus('error');
       showToast('Не удалось показать окружение автора.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // FIX: «Найти» для кластера (после появления /graph/cluster-neighborhood).
+  const handleTopicClusterChoose = async (communityId: number) => {
+    const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
+    if (!Number.isInteger(cap) || cap < 1 || cap > MAX_DISPLAYED_NODES) {
+      showToast(`Лимит вершин должен быть от 1 до ${MAX_DISPLAYED_NODES}.`);
+      return;
+    }
+
+    setLoading(true);
+    setGraphStatus('loading');
+    setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
+    setSelectedNode(null);
+    setMainSearchNodeId(null);
+    setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
+    try {
+      const result = await fetchClusterNeighborhood(
+        algorithmMode,
+        communityId,
+        searchDepth,
+        cap
+      );
+      setTopicNeighborhood({ nodes: result.nodes, links: result.links });
+      setTopicNeighborhoodMemberships(result.memberships);
+
+      if (algorithmMode === 'leiden') {
+        // В Leiden пунктиром выделяем авторов выбранного кластера.
+        const dashed = new Set<string>();
+        for (const node of result.nodes) {
+          const comms = result.memberships.get(String(node.id)) ?? [];
+          if (comms.includes(communityId)) dashed.add(String(node.id));
+        }
+        setDashedNodeIds(dashed);
+        setHighlightedNodeIds(new Set());
+      } else {
+        // BigCLAM/GraphChi: обычным выделением — узел сообщества, по которому искали.
+        const communityNodeId = `community-${communityId}`;
+        setHighlightedNodeIds(
+          result.nodes.some((n) => String(n.id) === communityNodeId)
+            ? new Set([communityNodeId])
+            : new Set()
+        );
+        setDashedNodeIds(new Set());
+      }
+
+      setGraphStatus(result.nodes.length > 0 ? 'ready' : 'empty');
+      setRightOpen(true);
+    } catch (error) {
+      console.error('Topic cluster neighborhood API error:', error);
+      setGraphStatus('error');
+      showToast('Не удалось показать кластер (API ещё не готов).');
     } finally {
       setLoading(false);
     }
@@ -655,8 +714,8 @@ export default function App() {
     setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
     setMainSearchNodeId(null);
-    // FIX: для BigCLAM drilldown использует rawGraph, Leiden не нужен.
   };
 
   const onNodeRightClick = (node: GraphNode) => {
@@ -682,10 +741,10 @@ export default function App() {
     setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
     setMainSearchNodeId(null);
   }, []);
 
-  // downloadGraph объявлен до useHotkeys, чтобы не было «used before declaration».
   const downloadGraph = useCallback(async () => {
     try {
       const source = lastFullJsonRef.current ?? limited.data;
@@ -758,8 +817,8 @@ export default function App() {
       setTopicNeighborhoodMemberships(null);
       setSelectedNode(null);
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
       setMainSearchNodeId(null);
-      // FIX: для BigCLAM drilldown использует rawGraph, Leiden не нужен.
     },
     []
   );
@@ -767,13 +826,15 @@ export default function App() {
   const onEscape = useCallback(() => {
     if (drilldownActive || (drilldownCommunityIds?.length ?? 0) > 0) {
       backToCommunities();
-    } else if (highlightedNodeIds.size > 0) {
+    } else if (highlightedNodeIds.size > 0 || dashedNodeIds.size > 0) {
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
     }
   }, [
     drilldownActive,
     drilldownCommunityIds,
     highlightedNodeIds,
+    dashedNodeIds,
     backToCommunities,
   ]);
 
@@ -787,6 +848,7 @@ export default function App() {
 
   const clearSelection = useCallback(() => {
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
   }, []);
 
   useHotkeys({
@@ -810,8 +872,6 @@ export default function App() {
     zoomReset,
   });
 
-  // В канвас отдаём memberships текущего режима, чтобы BigCLAM-дриллдаун
-  // всегда видел BigCLAM-сообщества и не зависел от GraphChi.
   const nodeCanvasObject = useNodeCanvasObject({
     algorithmMode,
     highlightedNodeIds,
@@ -820,6 +880,7 @@ export default function App() {
     drilldownColors,
     drilldownActive,
     memberships: activeMemberships,
+    dashedNodeIds,
   });
 
   return (
@@ -841,6 +902,7 @@ export default function App() {
         onApply={applyFiltersAndSearch}
         loading={loading}
         onTopicAuthorChoose={handleTopicAuthorChoose}
+        onTopicClusterChoose={handleTopicClusterChoose}
       />
 
       <div className="graph-stage">

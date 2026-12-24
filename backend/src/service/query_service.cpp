@@ -230,7 +230,7 @@ Result<std::string> QueryService::ListAuthorsByTopicJson(
     std::int32_t limit, std::int32_t offset,
     std::int32_t year_from, std::int32_t year_to, double min_score,
     std::int32_t min_collaborators, std::string_view sort) {
-  if (topic_id.empty() || topic_id.size() > 200 ||
+  if (topic_id.size() > 200 ||
       organization.size() > 200 || author_name.size() > 200 ||
       min_articles < 1 || min_articles > 10000 ||
       limit < 1 || limit > 100 || offset < 0 || offset > 1000000 ||
@@ -306,8 +306,12 @@ Result<std::string> QueryService::GetAuthorCardJson(std::int32_t author_id)
   return AuthorCardJson(response).dump();
 }
 
-Result<std::string> QueryService::ListEdgesJson() {
-  auto edges = graph_.ListEdges();
+Result<std::string> QueryService::ListEdgesJson(std::size_t max_edges) {
+  if (max_edges == 0) {
+    return MakeError(Errc::kInvalidArgument,
+                     "max_edges must be greater than zero");
+  }
+  auto edges = graph_.ListEdges(std::min(max_edges, kMaxGraphEdges));
   if (!edges) {
     return std::unexpected(edges.error());
   }

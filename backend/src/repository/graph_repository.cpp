@@ -45,13 +45,36 @@ std::string EdgeQuery(bool project, std::string_view ids = {}) {
 
 // Keep only the next BFS layer in memory. Ordering by the first parent
 // and then neighbor ID matches the traversal of the sorted edge list.
-std::string AuthorIds(soci::session& sql, const domain::GraphScope& scope, bool project) {
-  if (!scope.root) {
+std::string AuthorIds(soci::session& sql, std::string_view algorithm,
+                      const domain::GraphScope& scope, bool project) {
+  if (!scope.root && !scope.community_id) {
     return "SELECT id FROM authors ORDER BY id LIMIT " + std::to_string(scope.cap);
   }
-  std::string frontier = std::to_string(*scope.root);
+  std::string frontier;
+  std::size_t count = 0;
+  if (scope.community_id) {
+    const std::string algorithm_name{algorithm};
+    const auto cap = static_cast<int>(scope.cap);
+    const soci::rowset<soci::row> seeds =
+        (sql.prepare <<
+             "SELECT ac.author_id FROM author_communities ac "
+             "WHERE ac.run_id = (SELECT id FROM clustering_runs "
+             "WHERE algorithm = :algorithm ORDER BY id DESC LIMIT 1) "
+             "AND ac.community_id = :community_id "
+             "ORDER BY ac.author_id LIMIT :cap",
+         soci::use(algorithm_name), soci::use(*scope.community_id),
+         soci::use(cap));
+    for (const auto& row : seeds) {
+      if (!frontier.empty()) frontier += ",";
+      frontier += std::to_string(row.get<std::int32_t>(0));
+      ++count;
+    }
+  } else {
+    frontier = std::to_string(*scope.root);
+    count = 1;
+  }
+  if (frontier.empty()) return "SELECT id FROM authors WHERE FALSE";
   std::string visited = frontier;
-  std::size_t count = 1;
   const std::string neighbors = project
       ? "SELECT b.author_id AS neighbor FROM author_to_article a "
         "JOIN author_to_article b USING (article_id) WHERE a.author_id = f.id"
@@ -144,7 +167,8 @@ Result<domain::GraphData> GraphRepository::GetGraph(
     sql << "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
     const std::string algorithm_name{algorithm};
     const bool project = ProjectCoauthorship(sql);
-    const std::string ids = scope.cap != 0 ? AuthorIds(sql, scope, project) : "";
+    const std::string ids = scope.cap != 0
+        ? AuthorIds(sql, algorithm, scope, project) : "";
     const auto filter = [&](std::string column, std::string prefix = " WHERE ") {
       return ids.empty() ? std::string{} : prefix + column + " IN (" + ids + ")";
     };

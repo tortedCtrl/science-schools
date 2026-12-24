@@ -265,6 +265,11 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                   httplib::Response& response) {
                   response.status = 204;
                 });
+  server.Options("/graph/cluster-neighborhood",
+                [](const httplib::Request&,
+                  httplib::Response& response) {
+                  response.status = 204;
+                });
   server.Options(R"(/clusters/(leiden|bigclam|graphchi))",
                 [](const httplib::Request&, httplib::Response& response) {
                   response.status = 204;
@@ -420,6 +425,50 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
         );
       }
   );
+
+  server.Get("/graph/cluster-neighborhood",
+             [&query](const httplib::Request& request,
+                      httplib::Response& response) {
+               const auto parse_integer = [&](const char* name,
+                                              std::int32_t& value) {
+                 if (!request.has_param(name)) return false;
+                 const std::string text = request.get_param_value(name);
+                 const auto [ptr, error] = std::from_chars(
+                     text.data(), text.data() + text.size(), value);
+                 return error == std::errc{} &&
+                        ptr == text.data() + text.size();
+               };
+
+               if (!request.has_param("algorithm")) {
+                 SendJson(response,
+                          R"({"error":"algorithm parameter is required"})",
+                          400);
+                 return;
+               }
+               const std::string algorithm =
+                   request.get_param_value("algorithm");
+               std::int32_t community_id{};
+               std::int32_t depth = 1;
+               std::int32_t v_cap = 500;
+               if ((algorithm != "leiden" && algorithm != "bigclam" &&
+                    algorithm != "graphchi") ||
+                   !parse_integer("community_id", community_id) ||
+                   community_id < 0 ||
+                   (request.has_param("depth") &&
+                    !parse_integer("depth", depth)) ||
+                   (request.has_param("v_cap") &&
+                    !parse_integer("v_cap", v_cap)) ||
+                   depth < 0 || v_cap < 1 || v_cap > 3000) {
+                 SendJson(response,
+                          R"({"error":"invalid cluster neighborhood parameters"})",
+                          400);
+                 return;
+               }
+
+               SendBody(response, query.GetClusterNeighborhoodJson(
+                                      algorithm, community_id, depth,
+                                      static_cast<std::size_t>(v_cap)));
+             });
 
   server.Get(R"(/communities/(leiden|bigclam|graphchi))",
              [&query](const httplib::Request& request,

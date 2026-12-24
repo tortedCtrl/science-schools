@@ -14,6 +14,7 @@ struct GraphScope {
     std::optional<std::int32_t> root;
     int depth{};
     std::size_t cap{};  // Zero requests the complete graph.
+    std::optional<std::int32_t> community_id;
 };
 
 struct GraphData {

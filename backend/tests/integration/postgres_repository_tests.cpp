@@ -891,6 +891,28 @@ TEST_CASE(
   CHECK(fixture.Count("author_communities") == 8);
 }
 
+TEST_CASE("PostgreSQL cluster neighborhood starts at all community members",
+          "[integration]") {
+  Fixture fixture;
+  fixture.Seed();
+  const std::vector<Membership> memberships{
+      {.author_id = 0, .community_id = 7},
+      {.author_id = 1, .community_id = 7},
+  };
+  RequireSuccess(fixture.communities.SaveLeidenResults(memberships, {}));
+
+  const auto neighborhood = fixture.graph.GetGraph(
+      "leiden", {.depth = 1, .cap = 3, .community_id = 7});
+
+  RequireSuccess(neighborhood);
+  REQUIRE(neighborhood->nodes.size() == 3);
+  CHECK(neighborhood->nodes[0].id == 0);
+  CHECK(neighborhood->nodes[1].id == 1);
+  CHECK(neighborhood->nodes[2].id == 2);
+  CHECK(neighborhood->links.size() == 2);
+  CHECK(neighborhood->memberships.size() == 2);
+}
+
 TEST_CASE("PostgreSQL community queries return members and matching topics",
           "[integration]") {
   Fixture fixture;

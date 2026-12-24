@@ -86,6 +86,8 @@ struct FakeGraph {
   std::string last_algorithm;
   int graph_calls{0};
   std::size_t last_cap{0};
+  int last_depth{0};
+  std::optional<std::int32_t> last_community_id;
   Result<std::vector<Edge>> edges_result{std::vector<Edge>{}};
   Result<GraphData> graph_result{GraphData{}};
 
@@ -97,6 +99,8 @@ struct FakeGraph {
     ++graph_calls;
     last_algorithm = algorithm;
     last_cap = scope.cap;
+    last_depth = scope.depth;
+    last_community_id = scope.community_id;
     if (scope.root && graph_result) {
       return schools::graph::NeighborhoodBfs(*graph_result, *scope.root, scope.depth, scope.cap);
     }
@@ -672,6 +676,62 @@ TEST_CASE("isolated author has a valid neighborhood without links") {
   const Json json = Json::parse(*result);
   CHECK(CheckNeighborhood(json) == std::set<std::string>{"6"});
   CHECK(json.at("links") == Json::array());
+}
+
+TEST_CASE("cluster neighborhood passes scope and serializes the graph") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  graph.graph_result = NeighborhoodGraph();
+  schools::service::QueryService query{authors, graph, communities};
+
+  const auto result =
+      query.GetClusterNeighborhoodJson("leiden", 4, 2, 250);
+
+  REQUIRE(result.has_value());
+  CHECK(graph.graph_calls == 1);
+  CHECK(graph.last_algorithm == "leiden");
+  CHECK(graph.last_community_id == 4);
+  CHECK(graph.last_depth == 2);
+  CHECK(graph.last_cap == 250);
+  CHECK(Json::parse(*result).at("algorithm") == "leiden");
+}
+
+TEST_CASE("cluster neighborhood rejects invalid parameters") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  std::string_view algorithm = "leiden";
+  std::int32_t community_id = 4;
+  int depth = 1;
+  std::size_t cap = 500;
+  SECTION("unknown algorithm") { algorithm = "unknown"; }
+  SECTION("negative community ID") { community_id = -1; }
+  SECTION("negative depth") { depth = -1; }
+  SECTION("zero cap") { cap = 0; }
+  SECTION("cap above maximum") { cap = 3001; }
+
+  const auto result = query.GetClusterNeighborhoodJson(
+      algorithm, community_id, depth, cap);
+
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error().code == Errc::kInvalidArgument);
+  CHECK(graph.graph_calls == 0);
+}
+
+TEST_CASE("cluster neighborhood reports missing community") {
+  FakeAuthors authors;
+  FakeGraph graph;
+  FakeCommunities communities;
+  schools::service::QueryService query{authors, graph, communities};
+
+  const auto result =
+      query.GetClusterNeighborhoodJson("graphchi", 99, 1, 500);
+
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error().code == Errc::kNotFound);
 }
 
 }  // namespace

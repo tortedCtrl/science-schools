@@ -44,6 +44,9 @@ class QueryService {
   Result<std::string> GetNeighborhoodJson(std::string_view algorithm,
                                           std::int32_t author_id, int depth,
                                           std::size_t v_cap);
+  Result<std::string> GetClusterNeighborhoodJson(
+      std::string_view algorithm, std::int32_t community_id, int depth,
+      std::size_t v_cap);
   Result<std::string> SearchAuthorsJson(std::string_view query);
   Result<std::string> ListAuthorsByTopicJson(
       std::string_view topic_id, std::string_view organization,

@@ -497,5 +497,29 @@ Result<std::string> QueryService::GetNeighborhoodJson(
     return SerializeGraph(*graph, algorithm);
 }
 
+Result<std::string> QueryService::GetClusterNeighborhoodJson(
+    std::string_view algorithm, std::int32_t community_id, int depth,
+    std::size_t v_cap) {
+  if ((algorithm != "leiden" && algorithm != "bigclam" &&
+       algorithm != "graphchi") ||
+      community_id < 0 || depth < 0 || v_cap == 0 || v_cap > 3000) {
+    return MakeError(Errc::kInvalidArgument,
+                     "invalid cluster neighborhood parameters");
+  }
+
+  auto graph = graph_.GetGraph(
+      algorithm, {.depth = depth,
+                  .cap = v_cap,
+                  .community_id = community_id});
+  if (!graph) {
+    return std::unexpected(graph.error());
+  }
+  if (graph->nodes.empty()) {
+    return MakeError(Errc::kNotFound, "community {} not found for algorithm '{}'",
+                     community_id, algorithm);
+  }
+  return SerializeGraph(*graph, algorithm);
+}
+
 
 }  // namespace schools::service

@@ -164,10 +164,8 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
   server.Get("/authors/by-topic",
              [&query](const httplib::Request& request,
                       httplib::Response& response) {
-               if (!request.has_param("topic_id")) {
-                 SendJson(response, R"({"error":"topic_id is required"})", 400);
-                 return;
-               }
+               const std::string topic_id = request.has_param("topic_id")
+                   ? request.get_param_value("topic_id") : "";
                const auto parse_optional = [&](const char* key,
                                                std::int32_t& result) {
                  if (!request.has_param(key)) {
@@ -203,7 +201,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                    request.has_param("name")
                        ? request.get_param_value("name") : "";
                double min_score = 0.0;
-               if (request.has_param("min_score")) {
+               if (!topic_id.empty() && request.has_param("min_score")) {
                  const std::string score = request.get_param_value("min_score");
                  char* end = nullptr;
                  min_score = std::strtod(score.c_str(), &end);
@@ -216,7 +214,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                const std::string sort = request.has_param("sort")
                    ? request.get_param_value("sort") : "articles";
                SendBody(response, query.ListAuthorsByTopicJson(
-                                      request.get_param_value("topic_id"),
+                                      topic_id,
                                       organization, author_name,
                                       min_articles, limit, offset,
                                       year_from, year_to, min_score,

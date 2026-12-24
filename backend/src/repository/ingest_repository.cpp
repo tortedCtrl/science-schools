@@ -328,7 +328,7 @@ Status StageSnapshotBatch(
            OR (
               COALESCE(EXCLUDED.work->>'updated_date', '') =
               COALESCE(snapshot_import_works.work->>'updated_date', '')
-              AND EXCLUDED.file_index > snapshot_import_works.file_index
+              AND EXCLUDED.file_index < snapshot_import_works.file_index
            )
            OR (
               COALESCE(EXCLUDED.work->>'updated_date', '') =
@@ -940,22 +940,6 @@ void BuildSnapshotGraphStage(soci::session& sql) {
          "SELECT author_id, article_id FROM snapshot_links";
 }
 
-void MaterializeCoauthorshipEdges(soci::session& sql) {
-  sql << R"sql(
-      INSERT INTO coauthorship_edges
-        (source_author_id, target_author_id, weight)
-      SELECT a.author_id, b.author_id, COUNT(*)::integer
-      FROM author_to_article a
-      JOIN author_to_article b
-        ON b.article_id = a.article_id
-       AND a.author_id < b.author_id
-      GROUP BY a.author_id, b.author_id
-      ON CONFLICT (source_author_id, target_author_id) DO UPDATE
-      SET weight = EXCLUDED.weight
-      )sql";
-  sql << "ANALYZE coauthorship_edges";
-}
-
 void PublishSnapshotGraph(soci::session& sql) {
   ClearImportedGraph(sql, true);
   sql << "INSERT INTO authors SELECT id, openalex_id, name, institution_name "
@@ -967,7 +951,6 @@ void PublishSnapshotGraph(soci::session& sql) {
          "domain_id, domain_name FROM snapshot_import_article_topics";
   sql << "INSERT INTO author_to_article SELECT author_id, article_id "
          "FROM snapshot_import_author_to_article";
-  MaterializeCoauthorshipEdges(sql);
 }
 
 std::string SnapshotSelectionKey(

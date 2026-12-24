@@ -107,6 +107,16 @@ Result<Config> Config::Load() {
     const nlohmann::json json = nlohmann::json::parse(file);
     Config config{};
     config.db_connection = std::move(*connection);
+    const std::string ai_provider =
+    EnvString("AI_PROVIDER",
+              json.value("ai_provider", std::string{"gigachat"}));
+
+    if (ai_provider == "gigachat") {
+      config.ai_provider = AIProviderKind::kGigaChat;
+    } else {
+      throw std::invalid_argument(
+          "unsupported AI provider: " + ai_provider);
+    }
 
     config.db_pool_size = ReadValue<int>(json, "db_pool_size");
     config.log_level = ReadValue<std::string>(json, "log_level");
@@ -240,6 +250,12 @@ Result<Config> Config::Load() {
     config.openrouter_api_key = EnvString("OPENROUTER_API_KEY");
     config.openrouter_model = EnvString("OPENROUTER_MODEL", "openai/gpt-4o-mini");
     config.openrouter_base_url = EnvString("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1");
+
+    config.giga_chat_auth_key = EnvString("GIGA_CHAT_AUTH_KEY");
+    config.giga_chat_scope = EnvString("GIGA_CHAT_SCOPE", "GIGACHAT_API_PERS");
+    config.giga_chat_base_url = EnvString("GIGA_CHAT_BASE_URL", "https://api.giga.chat/");
+    config.giga_chat_oauth_url = EnvString("GIGA_CHAT_OAUTH_URL", "https://ngw.devices.sberbank.ru:9443/api/v2/oauth");
+    config.giga_chat_model = EnvString("GIGA_CHAT_MODEL", "GigaChat");
 
     OverrideStringFromEnv(config.log_level, "LOG_LEVEL");
     OverrideStringFromEnv(config.backend_host, "BACKEND_HOST");

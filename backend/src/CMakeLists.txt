@@ -28,7 +28,10 @@ target_sources(
     service/openalex_ingest_source.cpp
     service/query_service.cpp
     graph_engine/bigclam_wrapper.cpp
-    service/ai_service.cpp
+    service/ai/ai_service.cpp
+    service/ai/providers/gigachat/gigachat_token_provider.cpp
+    service/ai/providers/gigachat/gigachat_provider.cpp
+    service/ai/ai_provider_factory.cpp    
 )
 
 target_include_directories(

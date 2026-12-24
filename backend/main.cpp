@@ -27,7 +27,8 @@
 #include "service/ingest_service.hpp"
 #include "service/openalex_ingest_source.hpp"
 #include "service/query_service.hpp"
-#include "service/ai_service.hpp"
+#include "service/ai/ai_provider_factory.hpp"
+#include "service/ai/ai_service.hpp"
 
 namespace {
 
@@ -106,7 +107,15 @@ int main() {
   schools::service::QueryService query_service(
     author_repository, graph_repository, community_repository);
 
-  schools::service::AIService ai_service(*config);
+  auto ai_provider_result = schools::service::AIProviderFactory::Create(*config);
+
+  if (!ai_provider_result) {
+    spdlog::error("Failed to create AI provider: {}",
+                  ai_provider_result.error().message);
+    return 1;
+  }
+
+  schools::service::AIService ai_service(std::move(*ai_provider_result));
 
   schools::repository::IngestRepository ingest_repository(database);
   schools::service::OpenAlexIngestSource ingest_source(*config);

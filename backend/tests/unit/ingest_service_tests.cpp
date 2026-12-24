@@ -136,29 +136,6 @@ struct FakeIngestRepository {
   }
 };
 
-struct LocalSnapshotFile {
-  explicit LocalSnapshotFile(std::string_view contents) {
-    static std::atomic<unsigned int> next_file{0};
-    path = std::filesystem::temp_directory_path() /
-           ("science-snapshot-test-" + std::to_string(getpid()) + "-" +
-            std::to_string(next_file.fetch_add(1)) + ".jsonl");
-    std::ofstream output{path};
-    output << contents;
-    REQUIRE(output.good());
-  }
-
-  LocalSnapshotFile(const LocalSnapshotFile&) = delete;
-  LocalSnapshotFile& operator=(const LocalSnapshotFile&) = delete;
-  ~LocalSnapshotFile() {
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-  }
-
-  std::string Url() const { return "file://" + path.string(); }
-
-  std::filesystem::path path;
-};
-
 struct FakeGraphRepository {
   explicit FakeGraphRepository(std::vector<std::string>& events)
       : calls{events} {}
@@ -333,8 +310,9 @@ std::string GzipCompress(const std::string& input) {
 
 class LocalSnapshotHttpServer {
  public:
-  explicit LocalSnapshotHttpServer(
-      const std::vector<std::pair<std::string, std::string>>& files) {
+    explicit LocalSnapshotHttpServer(
+      const std::vector<std::pair<std::string, std::string>>& files,
+      const std::vector<std::string>& failing_paths = {}) {
     for (const auto& [path, jsonl] : files) {
       files_[path] = GzipCompress(jsonl);
       const auto body = files_[path];
@@ -342,6 +320,14 @@ class LocalSnapshotHttpServer {
       server_.Get(path, [body](const httplib::Request&,
                                httplib::Response& response) {
         response.set_content(body, "application/gzip");
+      });
+    }
+
+    for (const auto& path : failing_paths) {
+      server_.Get(path, [](const httplib::Request&,
+                           httplib::Response& response) {
+        response.status = 404;
+        response.set_content("not found", "text/plain");
       });
     }
 
@@ -372,6 +358,26 @@ class LocalSnapshotHttpServer {
   std::jthread listener_;
   std::string base_url_;
   std::unordered_map<std::string, std::string> files_;
+};
+
+struct TemporarySnapshotStorage {
+  TemporarySnapshotStorage() {
+    static std::atomic<unsigned int> next_id{0};
+    path = std::filesystem::temp_directory_path() /
+           ("science-snapshot-storage-" + std::to_string(getpid()) + "-" +
+            std::to_string(next_id.fetch_add(1)));
+    std::filesystem::create_directories(path);
+  }
+
+  TemporarySnapshotStorage(const TemporarySnapshotStorage&) = delete;
+  TemporarySnapshotStorage& operator=(const TemporarySnapshotStorage&) = delete;
+
+  ~TemporarySnapshotStorage() {
+    std::error_code ignored;
+    std::filesystem::remove_all(path, ignored);
+  }
+
+  std::filesystem::path path;
 };
 
 TEST_CASE(
@@ -670,8 +676,11 @@ TEST_CASE("snapshot ingest publishes the prepared graph and both results once") 
   });
   selection.manifest_files = 1;
 
+  TemporarySnapshotStorage snapshot_storage;
+
   Fixture fixture;
   fixture.config.filter_russian_authors = false;
+  fixture.config.snapshot_storage_dir = snapshot_storage.path;
   fixture.config.snapshot_download_percent = 0.1;
   auto service = fixture.Service();
   const auto result = service.RunSnapshot(selection);
@@ -695,20 +704,21 @@ TEST_CASE("snapshot ingest publishes the prepared graph and both results once") 
 }
 
 TEST_CASE("incomplete snapshot download never publishes partial data") {
-  LocalSnapshotHttpServer server{{
-      {"/invalid", "not JSON\n"},
-  }};
+  LocalSnapshotHttpServer server{{}, {"/invalid"}};
 
   schools::openalex::SnapshotSelection selection{};
   selection.release_date = "2026-10-14";
   selection.files.push_back({
       .url = server.Url("/invalid"),
-      .content_length = server.ContentLength("/invalid"),
+      .content_length = 0,
   });
   selection.manifest_files = 1;
 
+  TemporarySnapshotStorage snapshot_storage;
+
   Fixture fixture;
   fixture.config.filter_russian_authors = false;
+  fixture.config.snapshot_storage_dir = snapshot_storage.path;
   auto service = fixture.Service();
   const auto result = service.RunSnapshot(selection);
 

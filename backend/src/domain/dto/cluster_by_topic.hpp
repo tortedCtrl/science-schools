@@ -12,6 +12,12 @@ struct AuthorInCluster {
     std::string name;
 };
 
+struct ClusterTopicFilters {
+    std::int32_t min_members{1};
+    double min_topic_weight{0.0};
+    std::string sort{"id"};
+};
+
 struct ClusterByTopic {
     std::int32_t community_id{0};
     std::int64_t member_count{0};

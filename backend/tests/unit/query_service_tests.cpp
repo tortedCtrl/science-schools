@@ -148,7 +148,8 @@ struct FakeCommunities {
     return metadata_result;
   }
   Result<std::vector<ClusterByTopic>> ListClustersByTopic(
-      std::string_view algorithm, std::string_view topic_id) {
+      std::string_view algorithm, std::string_view topic_id,
+      const schools::domain::ClusterTopicFilters&) {
     last_algorithm = algorithm;
     last_topic_id = topic_id;
     return clusters_result;

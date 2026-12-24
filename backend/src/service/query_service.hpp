@@ -36,8 +36,9 @@ class QueryService {
                                               std::int32_t community_id);
   Result<std::string> ListAllTopicsJson();
   Result<std::string> ListClusterMetadataJson(std::string_view algorithm);
-  Result<std::string> ListClustersByTopicJson(std::string_view algorithm,
-                                              std::string_view topic_id);
+  Result<std::string> ListClustersByTopicJson(
+      std::string_view algorithm, std::string_view topic_id,
+      const domain::ClusterTopicFilters& filters = {});
   Result<std::string> GetClusterContentJson(std::string_view algorithm,
                                             std::int32_t community_id);
   Result<std::string> GetNeighborhoodJson(std::string_view algorithm,

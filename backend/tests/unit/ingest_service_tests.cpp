@@ -229,7 +229,8 @@ struct FakeCommunities {
     return std::vector<ClusterMetadata>{};
   }
   Result<std::vector<ClusterByTopic>> ListClustersByTopic(
-      std::string_view /*algorithm*/, std::string_view /*algorithm*/) {
+      std::string_view /*algorithm*/, std::string_view /*topic_id*/,
+      const schools::domain::ClusterTopicFilters& /*filters*/) {
     FAIL("unexpected community query during ingest");
     return std::vector<ClusterByTopic>{};
   }

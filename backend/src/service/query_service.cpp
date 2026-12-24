@@ -443,8 +443,9 @@ Result<std::string> QueryService::ListClusterMetadataJson(
 }
 
 Result<std::string> QueryService::ListClustersByTopicJson(
-    std::string_view algorithm, std::string_view topic_id) {
-  auto clusters = communities_.ListClustersByTopic(algorithm, topic_id);
+    std::string_view algorithm, std::string_view topic_id,
+    const domain::ClusterTopicFilters& filters) {
+  auto clusters = communities_.ListClustersByTopic(algorithm, topic_id, filters);
   if (!clusters) {
     return std::unexpected(clusters.error());
   }

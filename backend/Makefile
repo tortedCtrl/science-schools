@@ -15,7 +15,7 @@ run: build
 	set -a; . ../.env; set +a; \
 	BACKEND_HOST=127.0.0.1 \
 	ConnectionStrings__DefaultConnection="host=localhost port=$$POSTGRES_PUBLISHED_PORT dbname=$$POSTGRES_DB user=$$POSTGRES_USER password=$$POSTGRES_PASSWORD" \
-	./build/apps/server/backend_server
+	./build/backend_server
 
 clean:
 	rm -rf build/

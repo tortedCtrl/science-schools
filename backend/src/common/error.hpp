@@ -12,6 +12,7 @@ namespace schools {
 enum class Errc : std::uint8_t {
   kInvalidArgument,  // HTTP 400
   kNotFound,         // HTTP 404
+  kNotImplemented,   // HTTP 501
   kUnavailable,      // HTTP 503
   kDatabase,
   kNetwork,

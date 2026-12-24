@@ -12,4 +12,11 @@ struct IngestResult {
     std::size_t communities{0};
 };
 
+struct SnapshotImportResult {
+  IngestResult graph{};
+  std::size_t successful_files{};
+  std::size_t skipped_files{};
+  std::size_t imported_authors{};
+};
+
 }  // namespace schools::domain

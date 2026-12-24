@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     container_name: postgres-data
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -35,6 +35,12 @@ services:
       BACKEND_PORT: ${BACKEND_PORT}
       BACKEND_HOST: 0.0.0.0
       FRONTEND_PORT: ${FRONTEND_PORT}
+      CONFIG_PATH: /etc/science-schools/config.json
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-nvidia/nemotron-3.5-super-vl:free}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENALEX_MAILTO: ${OPENALEX_MAILTO:-}
       
     ports:
       - "${BACKEND_PORT}:${BACKEND_PORT}"
@@ -43,6 +49,9 @@ services:
         condition: service_healthy
     networks:
       - backend
+    volumes:
+      - ./backend/config.json:/etc/science-schools/config.json:ro,z
+      - ${OPENALEX_SNAPSHOT_DIR:-./openalex-snapshot}:/var/lib/science-schools/snapshot:ro
 
   frontend:
     build:

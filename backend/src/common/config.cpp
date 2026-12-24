@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <filesystem>
 
 namespace schools {
 namespace {
@@ -137,9 +138,54 @@ Result<Config> Config::Load() {
           "ingestion.source must be api, database or snapshot");
     }
     config.snapshot_download_percent = 100.0;
+    config.snapshot_storage_dir =
+        "/var/lib/science-schools/snapshot";
+
     if (config.ingestion_source == IngestionSource::kSnapshot) {
+      const auto& snapshot = json.at("snapshot");
+
       config.snapshot_download_percent =
-          json.at("snapshot").at("download_percent").get<double>();
+          snapshot.at("download_percent").get<double>();
+
+      config.snapshot_storage_dir =
+          snapshot.value(
+              "storage_dir",
+              "/var/lib/science-schools/snapshot");
+
+      config.filter_russian_authors = snapshot.value("filter_russian_authors", true);
+
+      config.snapshot_archive_dir =
+          snapshot.value("archive_dir", config.snapshot_storage_dir);
+      config.snapshot_release_date =
+          snapshot.value("release_date", "");
+
+      std::string file_mode = snapshot.value("mode", "download");
+      if (snapshot.contains("file_source")) {
+        file_mode = snapshot.value("file_source", file_mode);
+      }
+      if (snapshot.contains("source")) {
+        file_mode = snapshot.value("source", file_mode);
+      }
+      if (file_mode == "download") {
+        config.snapshot_file_mode = SnapshotFileMode::kDownload;
+      } else if (file_mode == "archive" || file_mode == "disk" ||
+                 file_mode == "local") {
+        config.snapshot_file_mode = SnapshotFileMode::kArchive;
+      } else {
+        throw std::invalid_argument(
+            "snapshot.mode must be download or archive");
+      }
+      if (config.snapshot_storage_dir.empty() ||
+          !std::filesystem::path(config.snapshot_storage_dir).is_absolute()) {
+        throw std::invalid_argument(
+            "snapshot.storage_dir must be a non-empty absolute path");
+      }
+      if (config.snapshot_archive_dir.empty() ||
+          !std::filesystem::path(config.snapshot_archive_dir).is_absolute()) {
+        throw std::invalid_argument(
+            "snapshot.archive_dir must be a non-empty absolute path");
+      }
+
       if (!std::isfinite(config.snapshot_download_percent) ||
           config.snapshot_download_percent <= 0.0 ||
           config.snapshot_download_percent > 100.0) {
@@ -153,8 +199,9 @@ Result<Config> Config::Load() {
       config.pipeline_parallelism = pipeline.value("parallelism", 4);
       if (pipeline.contains("algorithms")) {
         const auto& names = pipeline.at("algorithms");
-        if (!names.is_array() || names.empty() || pipeline.contains("algorithm")) {
-          throw std::invalid_argument("specify only pipeline.algorithms as a non-empty array");
+        if (!names.is_array() || pipeline.contains("algorithm")) {
+          throw std::invalid_argument(
+              "specify pipeline.algorithms as an array or pipeline.algorithm, not both");
         }
         config.algorithms = {false, false, false};
         for (const auto& name : names) {

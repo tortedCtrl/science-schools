@@ -65,10 +65,17 @@ RUN --mount=type=cache,target=/root/.ccache \
     && cp "$(gcc -print-file-name=libgomp.so.1)" /tmp/libgomp.so.1 \
     && cp "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/libsentencepiece.so.0" /tmp/libsentencepiece.so.0
 
+RUN mkdir -p /var/lib/science-schools/snapshot \
+    && chown -R 65532:65532 /var/lib/science-schools
 # Образ для исполнения
 FROM gcr.io/distroless/cc-debian12 AS runtime
 
 COPY --from=builder /tmp/libgomp.so.1 /usr/local/lib/
+COPY --from=builder --chown=65532:65532 \
+    /var/lib/science-schools \
+    /var/lib/science-schools
+
+COPY --from=builder /tmp/libgomp.so.1 /usr/lib/x86_64-linux-gnu/
 COPY --from=builder /opt/snap/examples/bigclam/bigclam /usr/local/bin/bigclam
 
 USER nonroot

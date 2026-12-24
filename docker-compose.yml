@@ -51,6 +51,7 @@ services:
       - backend
     volumes:
       - ./backend/config.json:/etc/science-schools/config.json:ro,z
+      - ${OPENALEX_SNAPSHOT_DIR:-./openalex-snapshot}:/var/lib/science-schools/snapshot:ro
 
   frontend:
     build:

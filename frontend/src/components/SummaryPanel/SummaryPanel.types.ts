@@ -13,7 +13,6 @@ export interface SummaryPanelProps {
   activeTab: LeftTab;
   onSelectTab: (tab: LeftTab) => void;
 
-  // Фильтры
   searchName: string;
   setSearchName: (v: string) => void;
   searchDepth: number;
@@ -24,4 +23,6 @@ export interface SummaryPanelProps {
   loading: boolean;
   semanticSearch: ReactNode;
   onTopicAuthorChoose: (authorId: number) => void;
+  // FIX: поиск по кластеру (после появления /graph/cluster-neighborhood).
+  onTopicClusterChoose?: (communityId: number) => void;
 }

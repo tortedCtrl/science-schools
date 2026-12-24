@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <filesystem>
 
 #include "common/error.hpp"
 
@@ -25,5 +26,9 @@ struct SnapshotSelection {
 Result<SnapshotSelection> SelectSnapshotWorksFiles(std::string_view manifest,
                                                    double download_percent);
 Result<SnapshotSelection> FetchSnapshotWorksFiles(double download_percent);
+Result<SnapshotSelection> ResolveSnapshotArchiveFiles(
+    const std::filesystem::path& archive_dir,
+    std::string_view release_date,
+    double download_percent);
 
 }  // namespace schools::openalex

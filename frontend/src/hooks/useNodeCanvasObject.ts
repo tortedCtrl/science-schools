@@ -18,6 +18,8 @@ export interface UseNodeCanvasObjectParams {
   drilldownColors: ReadonlyMap<number, string>;
   drilldownActive: boolean;
   memberships: ReadonlyMap<string, number[]>;
+  // FIX: пунктирная обводка (например, авторы выбранного кластера в Leiden).
+  dashedNodeIds?: ReadonlySet<string>;
 }
 
 export function useNodeCanvasObject({
@@ -29,6 +31,7 @@ export function useNodeCanvasObject({
   drilldownColors,
   drilldownActive,
   memberships,
+  dashedNodeIds,
 }: UseNodeCanvasObjectParams) {
   return useCallback(
     (
@@ -42,6 +45,7 @@ export function useNodeCanvasObject({
       const x = node.x ?? 0;
       const y = node.y ?? 0;
       const highlighted = highlightedNodeIds.has(String(node.id));
+      const dashed = dashedNodeIds?.has(String(node.id)) ?? false;
       const isMain =
         mainSearchNodeId != null && String(node.id) === mainSearchNodeId;
 
@@ -96,7 +100,7 @@ export function useNodeCanvasObject({
         ctx.fill();
       }
 
-      if (highlighted || isMain) {
+      if (dashed || highlighted || isMain) {
         ctx.setLineDash([4 / scale, 3 / scale]);
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = Math.max(1.5, 2.5 / scale);
@@ -145,6 +149,7 @@ export function useNodeCanvasObject({
       drilldownColors,
       drilldownActive,
       memberships,
+      dashedNodeIds,
     ]
   );
 }

@@ -4,16 +4,26 @@
 #include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
+#include <unordered_set>
+#include <httplib.h>
+#include <zlib.h>
+#include <iterator>
+#include <thread>
+#include <unordered_map>
 
 #include "common/config.hpp"
 #include "common/error.hpp"
@@ -74,15 +84,19 @@ struct FakeIngestRepository {
   }
 
   Result<schools::domain::SnapshotImportResult> ReplaceGraphFromSnapshot(
-      const schools::openalex::SnapshotSelection& selection,
-      double input_percent, const schools::graph::GraphChiOptions& options,
-      std::size_t worker_count) {
-    workers = worker_count;
-    calls.emplace_back("stream_snapshot");
-    release_date = selection.release_date;
-    download_percent = input_percent;
-    graphchi_options = options;
-    return streamed_snapshot;
+       const schools::openalex::SnapshotSelection& selection,
+    std::span<const std::filesystem::path> local_files,
+    bool filter_russian_authors,
+    const std::unordered_set<std::string>& russian_author_ids,
+    double input_percent,
+    const schools::graph::GraphChiOptions& options,
+    std::size_t worker_count) {
+  workers = worker_count;
+  calls.emplace_back("stream_snapshot");
+  release_date = selection.release_date;
+  download_percent = input_percent;
+  graphchi_options = options;
+  return streamed_snapshot;
   }
 
 
@@ -126,29 +140,6 @@ struct FakeIngestRepository {
   }
 };
 
-struct LocalSnapshotFile {
-  explicit LocalSnapshotFile(std::string_view contents) {
-    static std::atomic<unsigned int> next_file{0};
-    path = std::filesystem::temp_directory_path() /
-           ("science-snapshot-test-" + std::to_string(getpid()) + "-" +
-            std::to_string(next_file.fetch_add(1)) + ".jsonl");
-    std::ofstream output{path};
-    output << contents;
-    REQUIRE(output.good());
-  }
-
-  LocalSnapshotFile(const LocalSnapshotFile&) = delete;
-  LocalSnapshotFile& operator=(const LocalSnapshotFile&) = delete;
-  ~LocalSnapshotFile() {
-    std::error_code ignored;
-    std::filesystem::remove(path, ignored);
-  }
-
-  std::string Url() const { return "file://" + path.string(); }
-
-  std::filesystem::path path;
-};
-
 struct FakeGraphRepository {
   explicit FakeGraphRepository(std::vector<std::string>& events)
       : calls{events} {}
@@ -158,7 +149,7 @@ struct FakeGraphRepository {
   Result<std::vector<ArticleTopicInput>> articles{
       std::vector<ArticleTopicInput>{}};
 
-  Result<std::vector<Edge>> ListEdges() {
+  Result<std::vector<Edge>> ListEdges(std::size_t) {
     calls.emplace_back("list_edges");
     return edges;
   }
@@ -219,7 +210,8 @@ struct FakeCommunities {
     return std::vector<ClusterMetadata>{};
   }
   Result<std::vector<ClusterByTopic>> ListClustersByTopic(
-      std::string_view /*algorithm*/, std::string_view /*algorithm*/) {
+      std::string_view /*algorithm*/, std::string_view /*topic_id*/,
+      const schools::domain::ClusterTopicFilters& /*filters*/) {
     FAIL("unexpected community query during ingest");
     return std::vector<ClusterByTopic>{};
   }
@@ -247,11 +239,23 @@ Work MakeWork(std::string id, std::vector<std::string> authors) {
 
 struct Fixture {
   Fixture() {
+    static std::atomic<unsigned int> next_directory{0};
+    snapshot_storage_dir =
+        std::filesystem::temp_directory_path() /
+        ("science-schools-ingest-test-" + std::to_string(getpid()) + "-" +
+         std::to_string(next_directory.fetch_add(1)));
+    config.snapshot_storage_dir = snapshot_storage_dir.string();
     config.bigclam_communities = 1;
     config.pipeline_parallelism = 2;
   }
 
+  ~Fixture() {
+    std::error_code ignored;
+    std::filesystem::remove_all(snapshot_storage_dir, ignored);
+  }
+
   schools::Config config{};
+  std::filesystem::path snapshot_storage_dir;
   std::vector<std::string> calls;
   FakeIngestRepository repository{calls};
   FakeGraphRepository graph{calls};
@@ -285,6 +289,168 @@ void CheckError(const Result<IngestResult>& result, Errc code) {
   CHECK(result.error().code == code);
   CHECK(result.error().message == "injected error");
 }
+
+class ScopedEnvironmentVariable {
+ public:
+  ScopedEnvironmentVariable(std::string name, std::string value)
+      : name_{std::move(name)} {
+    if (const char* previous = std::getenv(name_.c_str())) {
+      previous_ = previous;
+    }
+    setenv(name_.c_str(), value.c_str(), 1);
+  }
+
+  ~ScopedEnvironmentVariable() {
+    if (previous_) {
+      setenv(name_.c_str(), previous_->c_str(), 1);
+    } else {
+      unsetenv(name_.c_str());
+    }
+  }
+
+ private:
+  std::string name_;
+  std::optional<std::string> previous_;
+};
+
+TEST_CASE("configuration accepts an empty pipeline algorithm list") {
+  const auto config_path = std::filesystem::temp_directory_path() /
+      ("science-schools-config-test-" + std::to_string(getpid()) + ".json");
+  const auto cleanup = [&config_path](const std::filesystem::path*) {
+    std::error_code error;
+    std::filesystem::remove(config_path, error);
+  };
+  const std::unique_ptr<const std::filesystem::path, decltype(cleanup)> owner{
+      &config_path, cleanup};
+  {
+    std::ofstream file{config_path};
+    REQUIRE(file);
+    file << R"json({
+      "db_pool_size": 8,
+      "log_level": "info",
+      "show_timer_logs": false,
+      "backend_host": "127.0.0.1",
+      "backend_port": 8080,
+      "frontend_port": "5173",
+      "ingest_max_authors": 100,
+      "ingest_author_page_size": 20,
+      "ingest_work_page_size": 20,
+      "ingest_work_pages": 1,
+      "ingest_work_batch_size": 20,
+      "ingest_concurrency": 1,
+      "ingestion": {"source": "database"},
+      "pipeline": {"algorithms": []},
+      "bigclam_communities": 1,
+      "openalex_rps": 1.0,
+      "openalex_max_retries": 1
+    })json";
+  }
+  ScopedEnvironmentVariable connection{
+      "ConnectionStrings__DefaultConnection", "host=127.0.0.1"};
+  ScopedEnvironmentVariable config{"CONFIG_PATH", config_path.string()};
+
+  const auto loaded = schools::Config::Load();
+
+  REQUIRE(loaded);
+  CHECK_FALSE(loaded->algorithms.leiden);
+  CHECK_FALSE(loaded->algorithms.bigclam);
+  CHECK_FALSE(loaded->algorithms.graphchi);
+}
+
+std::string GzipCompress(const std::string& input) {
+  z_stream stream{};
+  REQUIRE(deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
+                      MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+
+  std::string output;
+  output.resize(deflateBound(
+      &stream, static_cast<uLong>(input.size())));
+
+  stream.next_in = reinterpret_cast<Bytef*>(
+      const_cast<char*>(input.data()));
+  stream.avail_in = static_cast<uInt>(input.size());
+  stream.next_out = reinterpret_cast<Bytef*>(output.data());
+  stream.avail_out = static_cast<uInt>(output.size());
+
+  const int result = deflate(&stream, Z_FINISH);
+  REQUIRE(result == Z_STREAM_END);
+
+  output.resize(stream.total_out);
+  deflateEnd(&stream);
+  return output;
+}
+
+class LocalSnapshotHttpServer {
+ public:
+    explicit LocalSnapshotHttpServer(
+      const std::vector<std::pair<std::string, std::string>>& files,
+      const std::vector<std::string>& failing_paths = {}) {
+    for (const auto& [path, jsonl] : files) {
+      files_[path] = GzipCompress(jsonl);
+      const auto body = files_[path];
+
+      server_.Get(path, [body](const httplib::Request&,
+                               httplib::Response& response) {
+        response.set_content(body, "application/gzip");
+      });
+    }
+
+    for (const auto& path : failing_paths) {
+      server_.Get(path, [](const httplib::Request&,
+                           httplib::Response& response) {
+        response.status = 404;
+        response.set_content("not found", "text/plain");
+      });
+    }
+
+    const int port = server_.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+
+    base_url_ = "http://127.0.0.1:" + std::to_string(port);
+    listener_ = std::jthread([this] {
+      server_.listen_after_bind();
+    });
+    server_.wait_until_ready();
+  }
+
+  ~LocalSnapshotHttpServer() {
+    server_.stop();
+  }
+
+  std::string Url(const std::string& path) const {
+    return base_url_ + path;
+  }
+
+  std::size_t ContentLength(const std::string& path) const {
+    return files_.at(path).size();
+  }
+
+ private:
+  httplib::Server server_;
+  std::jthread listener_;
+  std::string base_url_;
+  std::unordered_map<std::string, std::string> files_;
+};
+
+struct TemporarySnapshotStorage {
+  TemporarySnapshotStorage() {
+    static std::atomic<unsigned int> next_id{0};
+    path = std::filesystem::temp_directory_path() /
+           ("science-snapshot-storage-" + std::to_string(getpid()) + "-" +
+            std::to_string(next_id.fetch_add(1)));
+    std::filesystem::create_directories(path);
+  }
+
+  TemporarySnapshotStorage(const TemporarySnapshotStorage&) = delete;
+  TemporarySnapshotStorage& operator=(const TemporarySnapshotStorage&) = delete;
+
+  ~TemporarySnapshotStorage() {
+    std::error_code ignored;
+    std::filesystem::remove_all(path, ignored);
+  }
+
+  std::filesystem::path path;
+};
 
 TEST_CASE(
     "mixed ingest uses pairs for Leiden and BigCLAM without storing them") {
@@ -532,6 +698,17 @@ TEST_CASE("database ingest handles empty data using production algorithms") {
                                                   "cluster_graphchi"});
 }
 
+TEST_CASE("database ingest skips all reads when no algorithms are selected") {
+  Fixture fixture;
+  fixture.config.algorithms = {false, false, false};
+  auto service = fixture.Service();
+
+  const auto result = service.RunFromDatabase();
+
+  REQUIRE(result);
+  CHECK(fixture.calls.empty());
+}
+
 TEST_CASE("database ingest rejects an edge outside the Leiden weight range") {
   Fixture fixture;
   fixture.graph.edges = std::vector<Edge>{
@@ -568,16 +745,27 @@ TEST_CASE(
   CHECK(fixture.communities.bigclam_memberships.empty());
 }
 
-TEST_CASE(
-    "snapshot ingest publishes the prepared graph and both results once") {
-  const LocalSnapshotFile file{
-      R"json({"id":"W1","title":"Shared work","publication_year":2025,"authorships":[{"author":{"id":"A1","display_name":"Anna"}},{"author":{"id":"A2","display_name":"Boris"}},{"author":{"id":"A3","display_name":"Clara"}}],"topics":[{"id":"T1","display_name":"Vision","score":0.8}]})json"};
+TEST_CASE("snapshot ingest publishes the prepared graph and both results once") {
+  const std::string snapshot_json =
+      R"json({"id":"W1","title":"Shared work","publication_year":2025,"authorships":[{"author":{"id":"A1","display_name":"Anna"}},{"author":{"id":"A2","display_name":"Boris"}},{"author":{"id":"A3","display_name":"Clara"}}],"topics":[{"id":"T1","display_name":"Vision","score":0.8}]})json";
+
+  LocalSnapshotHttpServer server{{
+      {"/snapshot", snapshot_json + "\n"},
+  }};
+
   schools::openalex::SnapshotSelection selection{};
   selection.release_date = "2026-10-14";
-  selection.files.push_back({.url = file.Url(), .content_length = 1});
+  selection.files.push_back({
+      .url = server.Url("/snapshot"),
+      .content_length = server.ContentLength("/snapshot"),
+  });
   selection.manifest_files = 1;
 
+  TemporarySnapshotStorage snapshot_storage;
+
   Fixture fixture;
+  fixture.config.filter_russian_authors = false;
+  fixture.config.snapshot_storage_dir = snapshot_storage.path;
   fixture.config.snapshot_download_percent = 0.1;
   auto service = fixture.Service();
   const auto result = service.RunSnapshot(selection);
@@ -601,13 +789,21 @@ TEST_CASE(
 }
 
 TEST_CASE("incomplete snapshot download never publishes partial data") {
-  const LocalSnapshotFile invalid{"not JSON\n"};
+  LocalSnapshotHttpServer server{{}, {"/invalid"}};
+
   schools::openalex::SnapshotSelection selection{};
   selection.release_date = "2026-10-14";
-  selection.files.push_back({.url = invalid.Url(), .content_length = 1});
+  selection.files.push_back({
+      .url = server.Url("/invalid"),
+      .content_length = 0,
+  });
   selection.manifest_files = 1;
 
+  TemporarySnapshotStorage snapshot_storage;
+
   Fixture fixture;
+  fixture.config.filter_russian_authors = false;
+  fixture.config.snapshot_storage_dir = snapshot_storage.path;
   auto service = fixture.Service();
   const auto result = service.RunSnapshot(selection);
 
@@ -637,14 +833,22 @@ TEST_CASE("GraphChi-only database ingest skips in-memory graph reads and other a
 TEST_CASE("GraphChi-only snapshot uses the streaming import") {
   Fixture fixture;
   fixture.config.algorithms = {false, false, true};
+  fixture.config.filter_russian_authors = false;
   fixture.config.ingestion_source = schools::IngestionSource::kSnapshot;
   fixture.config.ingest_concurrency = 16;
   fixture.config.snapshot_download_percent = 15.0;
+  LocalSnapshotHttpServer server{{
+    {"/first", "{}\n"},
+    {"/second", "{}\n"},
+  }};
   fixture.repository.streamed_snapshot = schools::domain::SnapshotImportResult{
       .graph = {.authors = 3, .works = 2, .edges = 3},
       .successful_files = 2, .imported_authors = 3};
   const schools::openalex::SnapshotSelection selection{
-      .release_date = "2026-10-14", .files = {{.url = "first"}, {.url = "second"}},
+      .release_date = "2026-10-14", .files = {
+            {.url = server.Url("/first"), .content_length = server.ContentLength("/first")},
+            {.url = server.Url("/second"), .content_length = server.ContentLength("/second")},
+        },
       .manifest_files = 2};
   auto service = fixture.Service();
 

@@ -49,16 +49,13 @@ export function SummaryPanel({
   memberships,
   activeTab,
   onSelectTab,
-  searchName,
-  setSearchName,
   searchDepth,
   setSearchDepth,
   vCap,
   setVCap,
-  onApply,
-  loading,
   onTopicAuthorChoose,
   semanticSearch,
+  onTopicClusterChoose,
 }: SummaryPanelProps) {
   const generateSummary = useGenerateSummary();
   const [summary, setSummary] = useState('');
@@ -154,27 +151,6 @@ export function SummaryPanel({
           <div className="filters-section">
 
             <div className="form-group">
-              <label>Имя или ID объекта:</label>
-              <input
-                type="text"
-                value={searchName}
-                onChange={(e) => setSearchName(e.target.value)}
-                placeholder="Например, Кузнецова…"
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Глубина поиска (слои): {searchDepth}</label>
-              <input
-                type="range"
-                min={0}
-                max={3}
-                value={searchDepth}
-                onChange={(e) => setSearchDepth(Number(e.target.value))}
-              />
-            </div>
-
-            <div className="form-group">
               <label>
                 Макс. вершин на экране: {vCap}
               </label>
@@ -187,24 +163,24 @@ export function SummaryPanel({
               />
             </div>
 
-            <div className="panel-section">
-              <h3>Дополнительные фильтры</h3>
-              <TopicExplorer
-                algorithm={algorithm}
-                onAuthorChoose={onTopicAuthorChoose}
+            <div className="form-group">
+              <label>
+                Глубина поиска (слои): {searchDepth}
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={3}
+                value={searchDepth}
+                onChange={(e) => setSearchDepth(Number(e.target.value))}
               />
             </div>
 
-            <div className="panel-actions">
-              <button
-                type="button"
-                className="btn-submit"
-                onClick={onApply}
-                disabled={loading}
-              >
-                {loading ? 'Загрузка…' : 'Применить фильтры и найти'}
-              </button>
-            </div>
+            <TopicExplorer
+              algorithm={algorithm}
+              onAuthorChoose={onTopicAuthorChoose}
+              onClusterChoose={onTopicClusterChoose}
+            />
           </div>
         )}
 

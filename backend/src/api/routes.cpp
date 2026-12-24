@@ -166,10 +166,8 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
   server.Get("/authors/by-topic",
              [&query](const httplib::Request& request,
                       httplib::Response& response) {
-               if (!request.has_param("topic_id")) {
-                 SendJson(response, R"({"error":"topic_id is required"})", 400);
-                 return;
-               }
+               const std::string topic_id = request.has_param("topic_id")
+                   ? request.get_param_value("topic_id") : "";
                const auto parse_optional = [&](const char* key,
                                                std::int32_t& result) {
                  if (!request.has_param(key)) {
@@ -205,7 +203,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                    request.has_param("name")
                        ? request.get_param_value("name") : "";
                double min_score = 0.0;
-               if (request.has_param("min_score")) {
+               if (!topic_id.empty() && request.has_param("min_score")) {
                  const std::string score = request.get_param_value("min_score");
                  char* end = nullptr;
                  min_score = std::strtod(score.c_str(), &end);
@@ -218,7 +216,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                const std::string sort = request.has_param("sort")
                    ? request.get_param_value("sort") : "articles";
                SendBody(response, query.ListAuthorsByTopicJson(
-                                      request.get_param_value("topic_id"),
+                                      topic_id,
                                       organization, author_name,
                                       min_articles, limit, offset,
                                       year_from, year_to, min_score,
@@ -302,8 +300,26 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
   });
 
   server.Get("/edges",
-             [&query](const httplib::Request&, httplib::Response& response) {
-               SendBody(response, query.ListEdgesJson());
+             [&query](const httplib::Request& request,
+                      httplib::Response& response) {
+               std::size_t max_edges = service::kMaxGraphEdges;
+               if (request.has_param("max_edges")) {
+                 const std::string text =
+                     request.get_param_value("max_edges");
+                 std::size_t parsed{};
+                 const auto [end, error] =
+                     std::from_chars(text.data(), text.data() + text.size(),
+                                     parsed);
+                 if (error != std::errc{} || end != text.data() + text.size() ||
+                     parsed == 0) {
+                   SendJson(response,
+                            R"({"error":"max_edges must be a positive integer"})",
+                            400);
+                   return;
+                 }
+                 max_edges = parsed;
+               }
+               SendBody(response, query.ListEdgesJson(max_edges));
              });
 
   server.Get("/graph",
@@ -459,8 +475,29 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
               const std::string topic_id =
                   request.get_param_value("topic_id");
 
-              SendBody(response,
-                        query.ListClustersByTopicJson(algorithm, topic_id));
+              domain::ClusterTopicFilters filters;
+              const auto read_number = [&](const char* key, auto& value) {
+                if (!request.has_param(key)) return true;
+                const auto text = request.get_param_value(key);
+                const auto end = text.data() + text.size();
+                const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+                return ec == std::errc{} && ptr == end;
+              };
+              if (request.has_param("sort")) {
+                filters.sort = request.get_param_value("sort");
+              }
+              if (!read_number("min_members", filters.min_members) ||
+                  filters.min_members < 1 ||
+                  !read_number("min_topic_weight", filters.min_topic_weight) ||
+                  !std::isfinite(filters.min_topic_weight) ||
+                  filters.min_topic_weight < 0 ||
+                  (filters.sort != "id" && filters.sort != "size" &&
+                   filters.sort != "weight")) {
+                SendJson(response, R"({"error":"invalid cluster filters"})", 400);
+                return;
+              }
+              SendBody(response, query.ListClustersByTopicJson(
+                                     algorithm, topic_id, filters));
             });
 
   // Full cluster content.

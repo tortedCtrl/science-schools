@@ -921,3 +921,105 @@
   background: #ffdb70;
   color: #172033;
 }
+/* ===================== Шторка «Поиск в отображаемом графе» ===================== */
+.graph-search-drawer {
+  margin: 12px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.graph-search-drawer-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-h);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.graph-search-drawer-toggle:hover {
+  background: var(--accent-bg);
+}
+
+.graph-search-drawer-arrow {
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.graph-search-drawer-body {
+  padding: 10px 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.graph-search-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.graph-search-input-row:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
+.graph-search-input-row input[type='text'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 8px 10px;
+  color: var(--text-h);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.graph-search-go {
+  flex: 0 0 auto;
+  width: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.graph-search-go:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+
+.graph-search-go:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.graph-search-icon {
+  display: block;
+  pointer-events: none;
+}

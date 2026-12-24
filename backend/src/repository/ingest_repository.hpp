@@ -4,6 +4,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <filesystem>
+#include <cstddef>
+#include <unordered_set>
 
 #include "common/config.hpp"
 #include "common/error.hpp"
@@ -33,20 +36,26 @@ class IngestRepository {
       double download_percent);
   Result<Algorithms> MissingAlgorithms(Algorithms requested);
   Status PublishSnapshot(
-      std::string_view release_date, double download_percent,
-      std::span<const domain::Author> authors,
-      std::span<const domain::Edge> edges,
-      std::span<const domain::Article> articles,
-      std::span<const domain::AuthorArticle> links,
-      std::span<const domain::Membership> leiden,
-      std::span<const domain::CommunityTopic> leiden_topics,
-      std::span<const domain::Membership> bigclam,
-      std::span<const domain::CommunityTopic> bigclam_topics,
-      const graph::GraphChiOptions& graphchi_options = {},
-      Algorithms algorithms = {});
+        std::string_view release_date, double download_percent,
+        std::span<const domain::Author> authors,
+        std::span<const domain::Edge> edges,
+        std::span<const domain::Article> articles,
+        std::span<const domain::AuthorArticle> links,
+        std::span<const domain::Membership> leiden,
+        std::span<const domain::CommunityTopic> leiden_topics,
+        std::span<const domain::Membership> bigclam,
+        std::span<const domain::CommunityTopic> bigclam_topics,
+        const graph::GraphChiOptions& graphchi_options = {},
+        Algorithms algorithms = {});
   Result<domain::SnapshotImportResult> ReplaceGraphFromSnapshot(
-      const openalex::SnapshotSelection& selection, double download_percent,
-      const graph::GraphChiOptions& options, std::size_t workers = 1);
+        const openalex::SnapshotSelection& selection,
+        std::span<const std::filesystem::path> local_files,
+        bool filter_russian_authors,
+        const std::unordered_set<std::string>& russian_author_ids,
+        double download_percent,
+        const graph::GraphChiOptions& options,
+        std::size_t workers
+    );
   Result<domain::IngestResult> ClusterGraphChi(
       const graph::GraphChiOptions& options);
 

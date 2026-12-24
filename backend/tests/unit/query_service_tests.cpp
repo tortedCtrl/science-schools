@@ -89,7 +89,8 @@ struct FakeGraph {
   Result<std::vector<Edge>> edges_result{std::vector<Edge>{}};
   Result<GraphData> graph_result{GraphData{}};
 
-  [[nodiscard]] Result<std::vector<Edge>> ListEdges() const {
+  [[nodiscard]] Result<std::vector<Edge>> ListEdges(
+      std::size_t /*max_edges*/) const {
     return edges_result;
   }
   Result<GraphData> GetGraph(std::string_view algorithm, schools::domain::GraphScope scope) {
@@ -147,7 +148,8 @@ struct FakeCommunities {
     return metadata_result;
   }
   Result<std::vector<ClusterByTopic>> ListClustersByTopic(
-      std::string_view algorithm, std::string_view topic_id) {
+      std::string_view algorithm, std::string_view topic_id,
+      const schools::domain::ClusterTopicFilters&) {
     last_algorithm = algorithm;
     last_topic_id = topic_id;
     return clusters_result;

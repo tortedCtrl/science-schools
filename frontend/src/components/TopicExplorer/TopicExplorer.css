@@ -96,6 +96,21 @@
   border-color: var(--accent);
   color: #fff;
 }
+/* Неактивные вкладки (Кластеры/Сообщества без выбранной темы) — темнее. */
+.topic-explorer-switch button.is-disabled,
+.topic-explorer-switch button:disabled {
+  opacity: 0.45;
+  background: var(--code-bg);
+  color: var(--text);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+.topic-explorer-switch button.is-disabled.selected,
+.topic-explorer-switch button:disabled.selected {
+  background: var(--code-bg);
+  border-color: var(--border);
+  color: var(--text);
+}
 .topic-explorer-sort { display: block; font-size: 12px; color: var(--text); margin: 8px 0; }
 .topic-explorer-sort select { display: block; margin-top: 5px; }
 .topic-explorer-count { font-size: 12px; font-weight: 600; color: var(--text-h); }
@@ -184,3 +199,23 @@
 .topic-explorer-filter-grid .topic-explorer-label { min-width: 0; }
 .topic-explorer-filter-grid input { margin-top: 6px; }
 .topic-explorer-cluster-stats { margin: 0 8px 8px; }
+
+/* Кнопка «Найти» у кластера */
+.topic-explorer-cluster-find {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 5px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.topic-explorer-cluster-find:hover {
+  background: var(--accent);
+  color: #fff;
+}

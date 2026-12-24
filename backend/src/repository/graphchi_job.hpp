@@ -16,4 +16,7 @@ Result<domain::IngestResult> RunGraphChiJob(
     soci::session& sql, const graph::GraphChiOptions& options,
     AuthorIds ids = AuthorIds::kArbitrary);
 
+Result<domain::IngestResult> RunSnapshotGraphChiCheckpoint(
+    soci::session& sql, const graph::GraphChiOptions& options);
+
 }  // namespace schools::repository

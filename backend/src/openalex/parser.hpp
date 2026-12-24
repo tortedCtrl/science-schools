@@ -17,6 +17,7 @@ struct ParsedWork {
   std::vector<domain::Author> authors;
 };
 
+
 // Converts one Work object shared by API responses and snapshot JSONL records.
 Result<ParsedWork> ParseWorkRecord(const nlohmann::json& item);
 
@@ -28,5 +29,8 @@ Result<std::vector<domain::Author>> ParseAuthors(std::string_view body);
 Result<std::vector<domain::Work>> ParseWorks(
     std::string_view body,
     const std::unordered_set<std::string>& selected_authors);
+
+Result<std::unordered_set<std::string>> ParseRussianAuthorIds(
+    const nlohmann::json& item);
 
 }  // namespace schools::openalex

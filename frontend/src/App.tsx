@@ -9,6 +9,7 @@ import {
 } from 'react';
 import * as d3 from 'd3-force';
 import {
+  fetchClusterNeighborhood,
   fetchNeighborhood,
   useCommunityTopics,
   useGraph,
@@ -94,15 +95,21 @@ export default function App() {
     nodes: [],
     links: [],
   });
-  const [memberships, setMemberships] = useState<Map<string, number[]>>(
-    new Map()
-  );
+
+  const [bigClamMemberships, setBigClamMemberships] = useState<
+    Map<string, number[]>
+  >(new Map());
+  const [graphChiMemberships, setGraphChiMemberships] = useState<
+    Map<string, number[]>
+  >(new Map());
 
   const lastFullJsonRef = useRef<GraphData | null>(null);
 
   const [highlightedNodeIds, setHighlightedNodeIds] = useState<Set<string>>(
     new Set()
   );
+  // FIX: пунктирная обводка (авторы выбранного кластера в Leiden).
+  const [dashedNodeIds, setDashedNodeIds] = useState<Set<string>>(new Set());
   const [mainSearchNodeId, setMainSearchNodeId] = useState<string | null>(null);
 
   const [drilldownCommunityIds, setDrilldownCommunityIds] = useState<
@@ -116,8 +123,6 @@ export default function App() {
   const [leftTab, setLeftTab] = useState<LeftTab>('filters');
   const [toast, setToast] = useState<Toast>(null);
   const toastTimerRef = useRef<number | null>(null);
-  // Флаг: applyFiltersAndSearch сам загружает Leiden и применяет поиск;
-  // useEffect загрузки режима должен пропустить загрузку Leiden.
   const pendingSearchRef = useRef(false);
 
   const selectedCommunityId =
@@ -129,11 +134,18 @@ export default function App() {
     algorithmMode,
     selectedCommunityId
   );
+
+  const activeMemberships =
+    algorithmMode === 'bigclam' ? bigClamMemberships : graphChiMemberships;
+
   const displayedMemberships =
     topicNeighborhoodMemberships ??
-    (algorithmMode !== 'leiden' ? memberships : EMPTY_MEMBERSHIPS);
+    (algorithmMode === 'leiden' ? EMPTY_MEMBERSHIPS : activeMemberships);
 
-  const bigClamCommunities = useBigClamCommunities(rawGraph, memberships);
+  const bigClamCommunities = useBigClamCommunities(
+    rawGraph,
+    bigClamMemberships
+  );
 
   const { drilldownColors, communityColorMap } = useDrilldownColors(
     highlightedNodeIds,
@@ -227,6 +239,7 @@ export default function App() {
       setTopicNeighborhoodMemberships(null);
       setSelectedNode(null);
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
       setMainSearchNodeId(null);
       return mode;
     });
@@ -235,7 +248,6 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     async function loadMode() {
-      // applyFiltersAndSearch уже грузит Leiden и применяет поиск — пропускаем.
       if (algorithmMode === 'leiden' && pendingSearchRef.current) {
         return;
       }
@@ -247,6 +259,7 @@ export default function App() {
       setSelectedNode(null);
       setMainSearchNodeId(null);
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
 
       try {
         if (algorithmMode === 'leiden') {
@@ -257,7 +270,7 @@ export default function App() {
           const { memberships: membershipMap, nodes, links } =
             await fetchBigClamData();
           if (!isMounted) return;
-          setMemberships(membershipMap);
+          setBigClamMemberships(membershipMap);
           const full = { nodes, links };
           lastFullJsonRef.current = full;
           setRawGraph(full);
@@ -273,16 +286,18 @@ export default function App() {
         const { memberships: membershipMap, nodes, links } =
           await fetchGraphChiData();
         if (!isMounted) return;
-        setMemberships(membershipMap);
+        setGraphChiMemberships(membershipMap);
         const full = { nodes, links };
         lastFullJsonRef.current = full;
         setGraphData(full);
         setGraphStatus(nodes.length === 0 ? 'empty' : 'ready');
       } catch (error) {
         console.error(`${algorithmMode} graph error:`, error);
-        setMemberships(new Map());
-        setRawGraph({ nodes: [], links: [] });
-        if (algorithmMode === 'graphchi') {
+        if (algorithmMode === 'bigclam') {
+          setBigClamMemberships(new Map());
+          setRawGraph({ nodes: [], links: [] });
+        } else if (algorithmMode === 'graphchi') {
+          setGraphChiMemberships(new Map());
           setGraphData({ nodes: [], links: [] });
         }
         setGraphStatus('error');
@@ -308,20 +323,28 @@ export default function App() {
       return null;
     }
     const wanted = new Set<string>();
-    for (const [id, comms] of memberships) {
+    for (const [id, comms] of bigClamMemberships) {
       if (drilldownCommunityIds.some((c) => comms.includes(c))) {
         wanted.add(id);
       }
     }
-    const nodes = fullGraphData.nodes.filter((n) =>
-      wanted.has(String(n.id))
-    );
+    const base =
+      algorithmMode === 'bigclam' && rawGraph.nodes.length > 0
+        ? rawGraph
+        : fullGraphData;
+    const nodes = base.nodes.filter((n) => wanted.has(String(n.id)));
     const ids = new Set(nodes.map((n) => String(n.id)));
-    const links = fullGraphData.links.filter(
+    const links = base.links.filter(
       (l) => ids.has(getLinkId(l.source)) && ids.has(getLinkId(l.target))
     );
     return { nodes, links } as GraphData;
-  }, [drilldownCommunityIds, memberships, fullGraphData]);
+  }, [
+    drilldownCommunityIds,
+    bigClamMemberships,
+    rawGraph,
+    fullGraphData,
+    algorithmMode,
+  ]);
 
   const limited = useMemo(() => {
     let source: GraphData;
@@ -482,6 +505,7 @@ export default function App() {
         setGraphData({ nodes: full.nodes, links: baseLinks });
         setMainSearchNodeId(null);
         setHighlightedNodeIds(new Set());
+        setDashedNodeIds(new Set());
         return;
       }
 
@@ -495,6 +519,7 @@ export default function App() {
         setSelectedNode(null);
         setMainSearchNodeId(null);
         setHighlightedNodeIds(new Set());
+        setDashedNodeIds(new Set());
         return;
       }
 
@@ -570,6 +595,7 @@ export default function App() {
     setLoading(true);
     setGraphStatus('loading');
     resetNeighborhood();
+    setDashedNodeIds(new Set());
     const requestId = neighborhoodRequest.current;
     try {
       const result = await fetchNeighborhood(
@@ -601,6 +627,63 @@ export default function App() {
       showToast('Не удалось показать окружение автора.');
     } finally {
       if (requestId === neighborhoodRequest.current) setLoading(false);
+    }
+  };
+
+  // FIX: «Найти» для кластера (после появления /graph/cluster-neighborhood).
+  const handleTopicClusterChoose = async (communityId: number) => {
+    const cap = vCap === 0 ? MAX_DISPLAYED_NODES : vCap;
+    if (!Number.isInteger(cap) || cap < 1 || cap > MAX_DISPLAYED_NODES) {
+      showToast(`Лимит вершин должен быть от 1 до ${MAX_DISPLAYED_NODES}.`);
+      return;
+    }
+
+    setLoading(true);
+    setGraphStatus('loading');
+    setTopicNeighborhood(null);
+    setTopicNeighborhoodMemberships(null);
+    setSelectedNode(null);
+    setMainSearchNodeId(null);
+    setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
+    try {
+      const result = await fetchClusterNeighborhood(
+        algorithmMode,
+        communityId,
+        searchDepth,
+        cap
+      );
+      setTopicNeighborhood({ nodes: result.nodes, links: result.links });
+      setTopicNeighborhoodMemberships(result.memberships);
+
+      if (algorithmMode === 'leiden') {
+        // В Leiden пунктиром выделяем авторов выбранного кластера.
+        const dashed = new Set<string>();
+        for (const node of result.nodes) {
+          const comms = result.memberships.get(String(node.id)) ?? [];
+          if (comms.includes(communityId)) dashed.add(String(node.id));
+        }
+        setDashedNodeIds(dashed);
+        setHighlightedNodeIds(new Set());
+      } else {
+        // BigCLAM/GraphChi: обычным выделением — узел сообщества, по которому искали.
+        const communityNodeId = `community-${communityId}`;
+        setHighlightedNodeIds(
+          result.nodes.some((n) => String(n.id) === communityNodeId)
+            ? new Set([communityNodeId])
+            : new Set()
+        );
+        setDashedNodeIds(new Set());
+      }
+
+      setGraphStatus(result.nodes.length > 0 ? 'ready' : 'empty');
+      setRightOpen(true);
+    } catch (error) {
+      console.error('Topic cluster neighborhood API error:', error);
+      setGraphStatus('error');
+      showToast('Не удалось показать кластер (API ещё не готов).');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -676,11 +759,8 @@ export default function App() {
     setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
     setMainSearchNodeId(null);
-
-    if (fullGraphData.nodes.length === 0) {
-      void reloadLeidenGraph();
-    }
   };
 
   const onNodeRightClick = (node: GraphNode) => {
@@ -708,10 +788,10 @@ export default function App() {
     setTopicNeighborhoodMemberships(null);
     setSelectedNode(null);
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
     setMainSearchNodeId(null);
   }, [clearSemanticSearch]);
 
-  // downloadGraph объявлен до useHotkeys, чтобы не было «used before declaration».
   const downloadGraph = useCallback(async () => {
     try {
       const source = lastFullJsonRef.current ?? limited.data;
@@ -784,12 +864,10 @@ export default function App() {
       setTopicNeighborhoodMemberships(null);
       setSelectedNode(null);
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
       setMainSearchNodeId(null);
-      if (fullGraphData.nodes.length === 0) {
-        void reloadLeidenGraph();
-      }
     },
-    [fullGraphData.nodes.length, reloadLeidenGraph]
+    []
   );
 
   const clearSemanticResults = useCallback(() => {
@@ -804,13 +882,15 @@ export default function App() {
       clearSemanticResults();
     } else if (drilldownActive || (drilldownCommunityIds?.length ?? 0) > 0) {
       backToCommunities();
-    } else if (highlightedNodeIds.size > 0) {
+    } else if (highlightedNodeIds.size > 0 || dashedNodeIds.size > 0) {
       setHighlightedNodeIds(new Set());
+      setDashedNodeIds(new Set());
     }
   }, [
     drilldownActive,
     drilldownCommunityIds,
     highlightedNodeIds,
+    dashedNodeIds,
     backToCommunities,
     clearSemanticResults,
     semanticSearch.state.status,
@@ -826,6 +906,7 @@ export default function App() {
 
   const clearSelection = useCallback(() => {
     setHighlightedNodeIds(new Set());
+    setDashedNodeIds(new Set());
   }, []);
 
   useHotkeys({
@@ -857,7 +938,8 @@ export default function App() {
     communityColorMap,
     drilldownColors,
     drilldownActive,
-    memberships,
+    memberships: activeMemberships,
+    dashedNodeIds,
   });
 
   return (
@@ -893,6 +975,7 @@ export default function App() {
             matchedAuthorCount={semanticAuthorIds.size}
           />
         }
+        onTopicClusterChoose={handleTopicClusterChoose}
       />
 
       <div className="graph-stage">

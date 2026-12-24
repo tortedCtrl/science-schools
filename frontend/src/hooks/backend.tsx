@@ -2,6 +2,7 @@
 import { useCallback } from 'react';
 
 import { api } from '../api';
+import { MAX_DISPLAYED_NODES } from '../constants';
 import type { AlgorithmMode } from '../types';
 import type { SerializableGraph } from '../utils/graph';
 
@@ -61,7 +62,7 @@ export type GraphResponse = {
     memberships: Map<string, number[]>;
 };
 
-const DEFAULT_MAX_AUTHORS = 100_000;
+const DEFAULT_MAX_AUTHORS = MAX_DISPLAYED_NODES;
 
 export function useGraph(
     algorithm: AlgorithmMode,
@@ -273,18 +274,23 @@ export async function fetchTopics(): Promise<TopicInfo[]> {
 
 export async function fetchClustersByTopic(
     algorithm: AlgorithmMode,
-    topicId: string
+    topicId: string,
+    filters: { minMembers: number; minTopicWeight: number; sort: 'id' | 'size' | 'weight' }
 ): Promise<TopicCluster[]> {
     const response = await api.get<TopicCluster[]>(
         `/clusters/${algorithm}/topics`,
-        { params: { topic_id: topicId } }
+        { params: {
+            topic_id: topicId,
+            min_members: filters.minMembers,
+            min_topic_weight: filters.minTopicWeight,
+            sort: filters.sort,
+        } }
     );
     if (!Array.isArray(response.data)) {
         throw new Error('Сервер вернул некорректный список кластеров');
     }
     return response.data;
 }
-
 
 // Search authors by their own publications with the selected topic.
 export type TopicAuthor = {
@@ -321,7 +327,8 @@ export async function fetchAuthorsByTopic(
     const response = await api.get<TopicAuthorsPage>(
         '/authors/by-topic',
         { params: {
-            topic_id: topicId,
+            // FIX: пустая строка означает «все темы».
+            topic_id: topicId ?? '',
             organization: filters.organization,
             name: filters.name,
             min_articles: filters.minArticles,
@@ -339,4 +346,55 @@ export async function fetchAuthorsByTopic(
         throw new Error('Сервер вернул некорректный список авторов по теме');
     }
     return response.data;
+}
+
+export async function fetchClusterNeighborhood(
+  algorithm: AlgorithmMode,
+  communityId: number,
+  depth: number,
+  cap: number
+): Promise<GraphResponse> {
+  const response = await api.get<ApiGraphResponse>(
+    '/graph/cluster-neighborhood',
+    {
+      params: {
+        algorithm,
+        community_id: communityId,
+        depth,
+        v_cap: cap,
+      },
+    }
+  );
+  const data = response.data;
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.links)) {
+    throw new Error('Некорректный ответ сервера');
+  }
+  const memberships = new Map<string, number[]>();
+  const nodes: GraphNode[] = data.nodes.map((node) => {
+    const id = String(node.id);
+    const communityIds = (node.communities ?? [])
+      .map((community) => community.community_id)
+      .filter(Number.isInteger);
+    if (communityIds.length === 0 && node.community_id != null) {
+      communityIds.push(node.community_id);
+    }
+    memberships.set(id, [...new Set(communityIds)]);
+    return {
+      id,
+      name: node.name,
+      community_id: communityIds[0] ?? null,
+      type: 'person',
+      location: node.institution_name ? 'RU' : 'INT',
+      info: node.institution_name ?? undefined,
+      weighted_degree: node.weighted_degree,
+      val: 1,
+    };
+  });
+  const links: GraphLink[] = data.links.map((link) => ({
+    source: String(link.source),
+    target: String(link.target),
+    weight: link.weight,
+    isHidden: false,
+  }));
+  return { nodes, links, memberships };
 }

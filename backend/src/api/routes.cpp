@@ -12,7 +12,7 @@
 #include <string>
 #include <system_error>
 
-#include "service/ai_service.hpp"
+#include "service/ai/ai_service.hpp"
 #include "common/error.hpp"
 
 namespace schools::api {
@@ -111,6 +111,7 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
                          413);
                 return;
               }
+              spdlog::info("AI summary request body: {}", request.body);
 
               nlohmann::json graph;
               try {
@@ -137,12 +138,12 @@ void RegisterRoutes(httplib::Server& server, service::QueryService& query,
 
               const std::string algorithm =
                   graph["algorithm"].get<std::string>();
-              if (algorithm != "leiden" && algorithm != "bigclam") {
-                SendJson(response,
-                         R"({"error":"invalid algorithm"})",
-                         400);
-                return;
-              }
+              // if (algorithm != "leiden" && algorithm != "bigclam") {
+              //   SendJson(response,
+              //            R"({"error":"invalid algorithm"})",
+              //            400);
+              //   return;
+              // }
 
               auto summary = ai.GenerateSummary(request.body);
 

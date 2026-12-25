@@ -41,6 +41,11 @@ services:
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-nvidia/nemotron-3.5-super-vl:free}
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       OPENALEX_MAILTO: ${OPENALEX_MAILTO:-}
+      GIGA_CHAT_AUTH_KEY: ${GIGA_CHAT_AUTH_KEY:?GIGA_CHAT_AUTH_KEY is not set}
+      GIGA_CHAT_SCOPE: ${GIGA_CHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGA_CHAT_MODEL: ${GIGA_CHAT_MODEL:-GigaChat}
+      GIGA_CHAT_BASE_URL: ${GIGA_CHAT_BASE_URL:-https://api.giga.chat/}
+      GIGA_CHAT_OAUTH_URL: ${GIGA_CHAT_OAUTH_URL:-https://ngw.devices.sberbank.ru:9443/api/v2/oauth}
       
     ports:
       - "${BACKEND_PORT}:${BACKEND_PORT}"

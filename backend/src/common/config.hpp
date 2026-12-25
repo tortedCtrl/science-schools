@@ -9,6 +9,7 @@ namespace schools {
 
 enum class IngestionSource : std::uint8_t { kApi, kDatabase, kSnapshot };
 enum class SnapshotFileMode : std::uint8_t { kDownload, kArchive };
+enum class AIProviderKind : std::uint8_t { kGigaChat };
 
 struct Algorithms {
   bool leiden{true};
@@ -61,6 +62,13 @@ struct Config {
   std::string openrouter_api_key;
   std::string openrouter_model;
   std::string openrouter_base_url;
+  AIProviderKind ai_provider{AIProviderKind::kGigaChat};
+
+  std::string giga_chat_auth_key;      // Authorization key для Basic auth (из личного кабинета Сбера)
+  std::string giga_chat_scope = "GIGACHAT_API_PERS";
+  std::string giga_chat_base_url = "https://api.giga.chat/";
+  std::string giga_chat_oauth_url = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth";
+  std::string giga_chat_model = "GigaChat"; // уточните актуальное имя модели
 
   static Result<Config> Load();
 };

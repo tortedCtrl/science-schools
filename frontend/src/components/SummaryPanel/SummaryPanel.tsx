@@ -97,7 +97,7 @@ export function SummaryPanel({
   }, [generateSummary, graphData, algorithm, memberships]);
 
   useEffect(() => {
-    if (!open || activeTab !== 'summary' || algorithm === 'graphchi') return;
+    if (!open || activeTab !== 'summary') return;
     requestSummary();
   }, [open, activeTab, algorithm, requestSummary]);
 
@@ -193,9 +193,7 @@ export function SummaryPanel({
                 summaryLoading ? 'Формирую сводку…' : summaryError ?? summary
               }
               placeholder={
-                algorithm === 'graphchi'
-                  ? 'ИИ-сводка для GraphChi пока не поддерживается.'
-                  : 'Здесь появится сводка по текущему графу.'
+                'Здесь появится сводка по текущему графу.'
               }
               readOnly
               aria-label="Текст сводки"
@@ -205,11 +203,9 @@ export function SummaryPanel({
               type="button"
               className="summary-button"
               onClick={requestSummary}
-              disabled={summaryLoading || algorithm === 'graphchi'}
+              disabled={summaryLoading}
             >
-              {algorithm === 'graphchi'
-                ? 'Сводка для GraphChi недоступна'
-                : summaryLoading
+              {summaryLoading
                   ? 'Формирую сводку…'
                   : 'Сгенерировать ещё раз'}
             </button>

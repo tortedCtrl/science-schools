@@ -1,4 +1,6 @@
 {
+
+  "ai_provider": "gigachat",
   "db_pool_size": 12,
   "log_level": "info",
   "show_timer_logs": true,

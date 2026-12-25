@@ -1036,7 +1036,14 @@ export default function App() {
               ? () => 'rgba(255,255,255,0.45)'
               : () => 'rgba(255,255,255,0.3)'
           }
-          linkWidth={algorithmMode === 'bigclam' ? () => 1.5 : () => 1}
+          linkWidth={(link) => {
+            const baseWidth = algorithmMode === 'bigclam' ? 1.5 : 1;
+            const weight = link.weight;
+            if (typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0) {
+              return baseWidth * 0.6;
+            }
+            return Math.min(6, baseWidth + Math.log2(weight)) * 0.6;
+          }}
           linkDirectionalParticles={() => 0}
         />
 
